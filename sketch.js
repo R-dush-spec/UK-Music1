@@ -1,1103 +1,632 @@
-// 1) Error overlay (keep)
-window.addEventListener("error", (e) => {
-  document.body.innerHTML =
-    "<pre style='white-space:pre-wrap;color:#fff;background:#000;padding:16px;'>" +
-    "JS Error:\n" + (e.message || e.error || e) +
-    "\n\n" + (e.filename || "") + ":" + (e.lineno || "") +
-    "</pre>";
-});
+import { Space } from './space.js?v=2';
+import { TAU, clamp, disk, dotTitle, drawWormhole, ease, gaussian, glassBubble, imageAt, inkRipple,
+  mix, recordAt, rgba, seeded, smooth } from './visuals.js?v=2';
 
-// 2) Safari-safe replacement for depth test toggles
-const DISABLE_DEPTH_TEST = 0;
-const ENABLE_DEPTH_TEST  = 1;
+const $ = id => document.getElementById(id);
+const app = $('app');
+const canvas = $('scene');
+const ctx = canvas.getContext('2d', { alpha: false });
+const scenes = [...app.querySelectorAll('section')];
+const startButton = $('begin');
+const playButton = $('play');
+const preview = new Audio();
+preview.loop = true;
+preview.preload = 'none';
+const ambience = new Audio();
+ambience.loop = true;
+ambience.preload = 'none';
+const effects = new Map();
+const images = new Map();
+const pointers = new Map();
+const rippleImage = inkRipple();
+const motionLess = matchMedia('(prefers-reduced-motion: reduce)');
+const scanlines = makeScanlines();
 
-// ★必ず function 宣言で
-function hint(mode) {
-  console.log("hint called", mode); // ←一時確認用
-  const gl = drawingContext; // WEBGL context
-  if (!gl || !gl.disable || !gl.enable) return;
+let width = 1, height = 1, ratio = 1;
+let mode = 'welcome', openedAt = 0, worldTime = 0, previousFrame = 0;
+let space, catalog, selected, currentTrack, recordPositions = [], visible = [], layout;
+let pendingTap, gesture, canvasTap, warpOrigin, warped, importAt, motes;
+let noticeTimeout;
 
-  if (mode === DISABLE_DEPTH_TEST) gl.disable(gl.DEPTH_TEST);
-  if (mode === ENABLE_DEPTH_TEST)  gl.enable(gl.DEPTH_TEST);
+function image(src) {
+  const bitmap = new Image();
+  bitmap.decoding = 'async';
+  bitmap.src = src;
+  images.set(src, bitmap);
+  return bitmap;
 }
 
-
-window.addEventListener("error", (e) => {
-  document.body.innerHTML =
-    "<pre style='white-space:pre-wrap;color:#fff;background:#000;padding:16px;'>" +
-    "JS Error:\n" + (e.message || e.error || e) +
-    "\n\n" + (e.filename || "") + ":" + (e.lineno || "") +
-    "</pre>";
-});
-
-let uiMainEl = null;
-let uiSubEl  = null;
-
-function setUIText(main, sub) {
-  if (!uiMainEl) uiMainEl = document.getElementById("uiMain");
-  if (!uiSubEl)  uiSubEl  = document.getElementById("uiSub");
-  if (!uiMainEl || !uiSubEl) return;
-
-  uiMainEl.textContent = main || "";
-  uiSubEl.textContent  = sub  || "";
+function trackArtwork(track) {
+  const path = `assets/records/${track.id}.png`;
+  return images.get(path) ?? image(path);
 }
 
-
-/* =====================================================
-   Interactive Bubble + ECG Intro (p5.js port)
-   - WEBGL bubbles + 2D HUD overlays
-   - p5.sound mic amplitude (requires user gesture)
-   - Responsive: windowResized() rebuilds scene
-   - Touch support: touchStarted() -> mousePressed()
-===================================================== */
-
-// ---------------------
-// Sound (Mic reactive ECG)
-// ---------------------
-let micIn = null;
-let micAmp = null;
-let enableMic = true;
-let micLevelSmoothed = 0; // 0..1
-
-// ---------------------
-// Globals
-// ---------------------
-let bubbles = [];
-let avatarImages = [];
-
-let selectedBubble = null;
-let zoomProgress = 0;
-
-let selectedRecord = null;
-let musicDetailProgress = 0;
-
-let phonePromptProgress = 0;
-
-// Display modes
-// -2: ECG (first)
-// -1: Message
-//  0: Bubble normal
-//  1: Bubble zoom
-//  2: Music detail
-//  3: Phone prompt
-let displayMode = -2;
-
-// Stars
-let stars = [];
-
-// ECG data
-let ecgPoints = [];
-let ecgOffset = 0;
-let introTimer = 0;
-
-let ecgAmplitudeBase = 1.0;
-let ecgWaveLengthBase = 520;
-let ecgDrift = 0;
-
-// Pulse circle
-let pulseCircleSize = 0;
-let pulsePhase = 0;
-
-// Internal: audio start guard
-let audioStarted = false;
-
-// =====================================================
-// Helpers: 2D drawing on WEBGL canvas
-// =====================================================
-function begin2D() {
-  push();
-  // WEBGL origin is center; shift so that (0,0) is top-left like Processing
-  translate(-width / 2, -height / 2, 0);
-}
-function end2D() {
-  pop();
-}
-
-// =====================================================
-// Music info
-// =====================================================
-class MusicInfo {
-  constructor() {
-    const titles = ["Midnight Dreams", "Summer Breeze", "Electric Soul", "Neon Lights", "Ocean Waves", "City Pulse"];
-    const artists = ["The Dreamers", "Soul Collective", "Digital Hearts", "Night Riders", "Wave Makers", "Urban Sound"];
-    const albums = ["Night Sessions", "Golden Hour", "Future Sounds", "Endless Journey", "Deep Blue", "Metropolitan"];
-
-    this.title = random(titles);
-    this.artist = random(artists);
-    this.album = random(albums);
-    this.albumColor = color(random(100, 255), random(100, 255), random(100, 255));
-  }
-}
-
-// =====================================================
-// Star (stable projection)
-// =====================================================
-class Star {
-  constructor() {
-    this.x = random(-width * 2, width * 2);
-    this.y = random(-height * 2, height * 2);
-    this.z = random(200, 2400);
-    this.brightness = random(100, 255);
-    this.twinkleSpeed = random(0.01, 0.03);
-    this.twinklePhase = random(TWO_PI);
-  }
-  update() {
-    this.twinklePhase += this.twinkleSpeed;
-  }
-  display() {
-    const f = min(width, height) * 0.9;
-    const screenX = width / 2 + (this.x / this.z) * f;
-    const screenY = height / 2 + (this.y / this.z) * f;
-
-    const size = map(this.z, 200, 2400, 2.8, 0.6);
-    const a = this.brightness * (0.7 + 0.3 * sin(this.twinklePhase));
-
-    noStroke();
-    fill(255, a);
-    circle(screenX, screenY, size);
-  }
-}
-
-// =====================================================
-// Music Record
-// =====================================================
-class MusicRecord {
-  constructor() {
-    const angle = random(TWO_PI);
-    const distance = random(40, 80);
-    this.pos = createVector(cos(angle) * distance, sin(angle) * distance);
-    this.vel = p5.Vector.random2D().mult(0.3);
-    this.size = random(18, 30);
-    this.rotation = random(TWO_PI);
-    this.recordColor = color(random(40, 80), random(40, 80), random(40, 80));
-    this.info = new MusicInfo();
-  }
-  update() {
-    this.pos.add(this.vel);
-    this.rotation += 0.02;
-
-    const maxDist = 70;
-    if (this.pos.mag() > maxDist) {
-      const normal = this.pos.copy().normalize();
-      const dotProduct = this.vel.dot(normal);
-      this.vel.sub(p5.Vector.mult(normal, 2 * dotProduct));
-      this.pos = normal.mult(maxDist);
-    }
-  }
-  display(a01) {
-    push();
-    translate(this.pos.x, this.pos.y, 2);
-    rotateZ(this.rotation);
-
-    fill(red(this.recordColor), green(this.recordColor), blue(this.recordColor), a01 * 220);
-    stroke(0, a01 * 120);
-    strokeWeight(1.5);
-    circle(0, 0, this.size);
-
-    fill(100, a01 * 180);
-    noStroke();
-    circle(0, 0, this.size * 0.3);
-
-    noFill();
-    stroke(0, a01 * 60);
-    strokeWeight(0.8);
-    for (let i = 1; i < 5; i++) circle(0, 0, this.size * 0.4 + i * 2.5);
-
-    pop();
-  }
-}
-
-// =====================================================
-// Bubble
-// =====================================================
-class Bubble {
-  constructor(x, y, z_, s, interactive) {
-    this.pos = createVector(x, y);
-    this.z = z_;
-    this.vel = p5.Vector.random2D().mult(random(0.15, 0.4));
-    this.size = s;
-    this.rotation = random(TWO_PI);
-    this.rotSpeed = random(-0.005, 0.005);
-    this.isInteractive = interactive;
-
-    const colorType = int(random(8));
-    switch (colorType) {
-      case 0: this.bubbleColor = color(random(80, 150), random(150, 220), random(200, 255)); break;
-      case 1: this.bubbleColor = color(random(180, 255), random(100, 180), random(200, 255)); break;
-      case 2: this.bubbleColor = color(random(220, 255), random(150, 200), random(80, 140)); break;
-      case 3: this.bubbleColor = color(random(100, 180), random(200, 255), random(150, 200)); break;
-      case 4: this.bubbleColor = color(random(220, 255), random(100, 150), random(140, 200)); break;
-      case 5: this.bubbleColor = color(random(80, 150), random(200, 255), random(200, 255)); break;
-      case 6: this.bubbleColor = color(random(150, 200), random(100, 160), random(220, 255)); break;
-      case 7: this.bubbleColor = color(random(180, 230), random(220, 255), random(100, 160)); break;
-    }
-
-    this.alpha = random(0.16, 0.30);
-    this.pulsePhase = random(TWO_PI);
-
-    this.avatarImage = null;
-    this.records = null;
-
-    if (this.isInteractive) {
-      if (avatarImages && avatarImages.length > 0) {
-        this.avatarImage = random(avatarImages);
-      }
-      this.records = [];
-      for (let i = 0; i < 10; i++) this.records.push(new MusicRecord());
-    }
-  }
-
-  update() {
-    this.pos.add(this.vel);
-    this.rotation += this.rotSpeed;
-    this.pulsePhase += 0.02;
-
-    if (this.isInteractive && this.records) {
-      for (const r of this.records) r.update();
-    }
-
-    const boundary = width * 1.2;
-    if (this.pos.x < -boundary || this.pos.x > boundary) {
-      this.vel.x *= -1;
-      this.pos.x = constrain(this.pos.x, -boundary, boundary);
-    }
-    if (this.pos.y < -height || this.pos.y > height) {
-      this.vel.y *= -1;
-      this.pos.y = constrain(this.pos.y, -height, height);
-    }
-
-    if (this.isInteractive) {
-      for (const other of bubbles) {
-        if (other !== this && other.isInteractive && abs(this.z - other.z) < 200) {
-          const d = p5.Vector.dist(this.pos, other.pos);
-          if (d < (this.size + other.size) / 2) {
-            const pushDir = p5.Vector.sub(this.pos, other.pos).normalize();
-            this.vel.add(pushDir.mult(0.1));
-            this.vel.limit(0.6);
-          }
-        }
-      }
-    }
-  }
-
-  display() {
-    push();
-    translate(this.pos.x, this.pos.y, this.z);
-
-    const depthScale = map(this.z, -1500, 500, 0.3, 1.2);
-    const depthAlpha = map(this.z, -1500, 500, 0.25, 1.0);
-    scale(depthScale);
-
-    rotateY(this.rotation);
-    rotateX(sin(this.pulsePhase) * 0.08);
-
-    const pulse = 1 + sin(this.pulsePhase) * 0.04;
-    const currentSize = this.size * pulse;
-
-    this.drawSoapBubbleSphere(currentSize / 2, depthAlpha);
-
-    pop();
-  }
-
-  drawSoapBubbleSphere(r, depthAlpha) {
-    noStroke();
-
-    // Material (avoid blowout)
-    specularMaterial(80);
-    shininess(10);
-
-    let a = 255 * this.alpha * depthAlpha;
-    a *= 0.85;
-
-    // p5 WEBGL: use fill + ambientMaterial-ish; specularMaterial already set,
-    // we keep fill alpha for the base tint.
-    fill(red(this.bubbleColor), green(this.bubbleColor), blue(this.bubbleColor), a);
-
-    const depthScale = map(this.z, -1500, 500, 0.3, 1.2);
-    let detail = int(map(depthScale, 0.3, 1.2, 12, 32));
-    detail = constrain(detail, 10, 34);
-    sphere(r, 24, 16);
-
-    // Softer rim (drawn as 2D ring in current transform plane)
-    push();
-    noFill();
-
-    const rimA1 = 38 * depthAlpha;
-    const rimA2 = 18 * depthAlpha;
-
-    const hueT = (sin(frameCount * 0.008) * 0.5 + 0.5);
-    const rimC1 = lerpColor(color(120, 220, 255), color(255, 180, 230), hueT);
-    const rimC2 = lerpColor(color(150, 255, 150), color(255, 240, 150), 1 - hueT);
-
-    stroke(rimC1);
-    strokeWeight(1.6);
-    stroke(red(rimC1), green(rimC1), blue(rimC1), rimA1);
-    circle(0, 0, r * 2.02);
-
-    stroke(rimC2);
-    strokeWeight(2.6);
-    stroke(red(rimC2), green(rimC2), blue(rimC2), rimA2);
-    circle(0, 0, r * 2.07);
-
-    pop();
-  }
-
-  displayMusicRecords() {
-    if (!this.isInteractive || !this.records) return;
-
-    push();
-    translate(0, this.size * 0.15, 3);
-    for (const r of this.records) {
-      r.update();
-      r.display(1.0);
-    }
-    pop();
-  }
-
-  isClicked(mx, my) {
-    if (!this.isInteractive) return false;
-    const depthScale = map(this.z, -1500, 500, 0.3, 1.2);
-    const screenX = this.pos.x + width / 2;
-    const screenY = this.pos.y + height / 2;
-    const d = dist(mx, my, screenX, screenY);
-    return d < (this.size * depthScale) / 2;
-  }
-}
-
-// =====================================================
-// preload / setup
-// =====================================================
-function preload() {
-  // Avatars (place them next to index.html)
-  // If missing, p5 will warn; bubbles still run but without avatars.
-  avatarImages = [
-    loadImage("avatar1.png", () => {}, () => {}),
-    loadImage("avatar2.png", () => {}, () => {}),
-    loadImage("avatar3.png", () => {}, () => {}),
-  ].filter(img => img); // keep truthy
-}
-
-function setup() {
-  const c = createCanvas(windowWidth, windowHeight, WEBGL);
-  c.parent("app");
-
-  // Match Processing "smooth(4)" vibe
-  pixelDensity(min(2, window.devicePixelRatio || 1));
-
-  // Build scene
-  rebuildScene();
-
-  // We do NOT start mic here; browsers require a user gesture.
-  // We'll start it on first tap/click.
-}
-
-function rebuildScene() {
-  // ECG
-  ecgPoints = [];
-  generateECG(0.0);
-
-  // Stars
-  stars = [];
-  for (let i = 0; i < 280; i++) stars.push(new Star());
-
-  // Bubbles
-  bubbles = [];
-  const bubbleSize = min(width, height) / 2.5;
-
-  for (let i = 0; i < 10; i++) {
-    const angle = random(TWO_PI);
-    const distance = random(width * 0.2, width * 0.6);
-    const x = cos(angle) * distance;
-    const y = sin(angle) * distance;
-    const z = random(-300, 300);
-    bubbles.push(new Bubble(x, y, z, bubbleSize, true));
-  }
-
-  for (let i = 0; i < 10; i++) {
-    const angle = random(TWO_PI);
-    const distance = random(width * 0.5, width * 1.5);
-    const x = cos(angle) * distance;
-    const y = sin(angle) * distance;
-    const z = random(-1500, -600);
-    bubbles.push(new Bubble(x, y, z, bubbleSize * random(0.8, 1.5), false));
-  }
-}
-
-// =====================================================
-// ECG generation
-// =====================================================
-function generateECG(micLevel01) {
-  ecgPoints.length = 0;
-
-  const amp = ecgAmplitudeBase * lerp(0.9, 1.45, micLevel01);
-  const noiseAmt = lerp(0.6, 2.2, micLevel01);
-  const waveLength = ecgWaveLengthBase * lerp(1.05, 0.85, micLevel01);
-
-  for (let i = 0; i < width * 2; i += 3) {
-    let y = height / 2 + 120;
-
-    const drift = sin((i * 0.002) + ecgDrift) * 4.0;
-    y += drift;
-
-    y += random(-2.0, 2.0) * amp * noiseAmt;
-
-    const spikePos = (i % waveLength);
-    const spikeProgress = spikePos / waveLength;
-
-    if (spikeProgress < 0.06) {
-      y -= sin((spikeProgress / 0.06) * PI) * 10 * amp;
-    } else if (spikeProgress > 0.17 && spikeProgress < 0.28) {
-      const qrsProgress = (spikeProgress - 0.17) / 0.11;
-      if (qrsProgress < 0.28) {
-        y += sin((qrsProgress / 0.28) * PI) * 22 * amp;
-      } else if (qrsProgress < 0.52) {
-        y -= sin(((qrsProgress - 0.28) / 0.24) * PI) * 150 * amp;
-      } else {
-        y += sin(((qrsProgress - 0.52) / 0.48) * PI) * 40 * amp;
-      }
-    } else if (spikeProgress > 0.43 && spikeProgress < 0.54) {
-      y -= sin(((spikeProgress - 0.43) / 0.11) * PI) * 18 * amp;
-    }
-
-    ecgPoints.push(createVector(i, y));
-  }
-}
-
-// =====================================================
-// Lighting for bubbles
-// =====================================================
-function setupBubbleLights() {
-  // Reset lights per frame (simple + stable)
-  ambientLight(18, 18, 24);
-  directionalLight(55, 55, 65, -0.2, -0.6, -1);
-  directionalLight(28, 32, 45, 0.8, 0.2, -1);
-}
-
-// =====================================================
-// Avatars overlay (2D screen space)
-// =====================================================
-function drawAvatarsOverlayNormal() {
-  hint(DISABLE_DEPTH_TEST);
-
-  begin2D();
-  imageMode(CENTER);
-
-  for (const b of bubbles) {
-    if (!b.isInteractive || !b.avatarImage) continue;
-
-    const depthScale = map(b.z, -1500, 500, 0.3, 1.2);
-    const depthAlpha = map(b.z, -1500, 500, 0.25, 1.0);
-
-    const screenX = width / 2 + b.pos.x;
-    const screenY = height / 2 + b.pos.y;
-
-    const avatarSize = (b.size * 0.36) * depthScale;
-
-    tint(255, 180 * depthAlpha);
-    image(b.avatarImage, screenX, screenY, avatarSize, avatarSize);
-  }
-
-  noTint();
-  end2D();
-
-  hint(ENABLE_DEPTH_TEST);
-}
-
-function drawAvatarOverlayZoom(t) {
-  if (!selectedBubble) return;
-  if (!selectedBubble.isInteractive || !selectedBubble.avatarImage) return;
-
-  const a = 220 * t;
-  const avatarSize = (selectedBubble.size * 0.42) * lerp(1, 1.20, t);
-
-  hint(DISABLE_DEPTH_TEST);
-
-  begin2D();
-  imageMode(CENTER);
-  tint(255, a);
-  image(selectedBubble.avatarImage, width / 2, height / 4, avatarSize, avatarSize);
-  noTint();
-  end2D();
-
-  hint(ENABLE_DEPTH_TEST);
-}
-
-// =====================================================
-// Main draw
-// =====================================================
-function draw() {
-  // --- UI text (HTML overlay) ---
-  if (displayMode === -2) {
-  setUIText(
-    "Touch the screen with your smartphone.",
-    "discover new music"
-  );
-} else if (displayMode === -1) {
-  setUIText(
-    "Let's discover songs you don't know from others' perspectives.",
-    "Tap to skip"
-  );
-} else if (displayMode === 1) {
-  setUIText(
-    "",
-    "Tap the record to play the song"
-  );
-} else if (displayMode === 2) {
-  setUIText(
-    "",
-    "If you like it, tap the record"
-  );
-} else if (displayMode === 3) {
-  setUIText(
-    "To save your favorite music, hold your smartphone on the screen.",
-    "Tap the black area to return"
-  );
-} else {
-  setUIText("", "");
-}
-
-
-  // --- ここから下は、今までの draw() のまま ---
-  background(5, 10, 20);
-
-  // Mic sampling
-  let micNow = 0;
-  if (enableMic && micAmp) {
-    micNow = constrain(micAmp.getLevel() * 7.0, 0, 1);
-  }
-  micLevelSmoothed = lerp(micLevelSmoothed, micNow, 0.08);
-
-  if (displayMode === -2) {
-    drawECGScreen(micLevelSmoothed);
-  } else if (displayMode === -1) {
-    drawMessageScreen();
-  } else if (displayMode === 3) {
-    if (phonePromptProgress < 1) phonePromptProgress += 0.03;
-    drawPhonePrompt();
-  } else if (displayMode === 2) {
-    if (musicDetailProgress < 1) musicDetailProgress += 0.05;
-    if (phonePromptProgress > 0) phonePromptProgress -= 0.1;
-    drawMusicDetail();
-  } else if (displayMode === 1) {
-    if (zoomProgress < 1) zoomProgress += 0.05;
-    if (musicDetailProgress > 0) musicDetailProgress -= 0.1;
-    if (phonePromptProgress > 0) phonePromptProgress -= 0.1;
-    drawZoomedBubble();
-  } else {
-    if (zoomProgress > 0) zoomProgress -= 0.05;
-    if (musicDetailProgress > 0) musicDetailProgress -= 0.1;
-    if (phonePromptProgress > 0) phonePromptProgress -= 0.1;
-
-    // Stars (2D)
-    hint(DISABLE_DEPTH_TEST);
-    begin2D();
-    for (const s of stars) { s.update(); s.display(); }
-    end2D();
-    hint(ENABLE_DEPTH_TEST);
-
-    // Bubble scene (3D)
-    push();
-    translate(0, 0, 0); // origin already center in WEBGL
-
-    bubbles.sort((a, b) => a.z - b.z); // far -> near
-
-    hint(DISABLE_DEPTH_TEST);
-    setupBubbleLights();
-
-    for (const b of bubbles) {
-      b.update();
-      b.display();
-    }
-
-    hint(ENABLE_DEPTH_TEST);
-    pop();
-
-    drawAvatarsOverlayNormal();
-  }
-}
-
-// =====================================================
-// ECG Screen (2D)
-// =====================================================
-function drawECGScreen(micLevel01) {
-  background(10, 15, 25);
-
-  ecgOffset -= 2.0;
-  if (ecgOffset < -width) ecgOffset = 0;
-
-  ecgDrift += 0.015;
-
-  const regenInterval = int(lerp(16, 8, micLevel01));
-  if (frameCount % regenInterval === 0) {
-    generateECG(micLevel01);
-  }
-
-  hint(DISABLE_DEPTH_TEST);
-  begin2D();
-
-  // glow layers
-  noFill();
-  stroke(255, 40);
-  strokeWeight(10);
-  beginShape();
-  for (let i = 0; i < ecgPoints.length - 1; i++) {
-    const p = ecgPoints[i];
-    const x = p.x + ecgOffset;
-    const y = p.y;
-    if (x > -50 && x < width + 50) vertex(x, y, 0);
-  }
-  endShape();
-
-  stroke(255, 70);
-  strokeWeight(6);
-  beginShape();
-  for (let i = 0; i < ecgPoints.length - 1; i++) {
-    const p = ecgPoints[i];
-    const x = p.x + ecgOffset;
-    const y = p.y;
-    if (x > -50 && x < width + 50) vertex(x, y, 0);
-  }
-  endShape();
-
-  stroke(255, 220);
-  strokeWeight(3);
-  beginShape();
-  for (let i = 0; i < ecgPoints.length - 1; i++) {
-    const p = ecgPoints[i];
-    const x = p.x + ecgOffset;
-    const y = p.y;
-    if (x > -50 && x < width + 50) vertex(x, y, 0);
-  }
-  endShape();
-
-  // pulse circle
-  pulsePhase += 0.05;
-  const audioBoost = lerp(1.0, 1.6, micLevel01);
-  pulseCircleSize = (100 + 50 * sin(pulsePhase)) * audioBoost;
-  const circleAlpha = (150 + 105 * sin(pulsePhase)) * lerp(0.9, 1.3, micLevel01);
-
-  push();
-  translate(width / 2, height / 2 + 100);
-
-  for (let i = 3; i > 0; i--) {
-    noFill();
-    stroke(255, circleAlpha / (i + 1));
-    strokeWeight(i * 3);
-    circle(0, 0, pulseCircleSize + i * 30);
-  }
-
-  noFill();
-  stroke(255, circleAlpha);
-  strokeWeight(4);
-  circle(0, 0, pulseCircleSize);
-
-  pop();
-
-  fill(255, 230);
-  noStroke();
-  textAlign(CENTER);
-  textSize(32);
-  text("Hold your smartphone on the screen.", width / 2, height / 2 + 250);
-
-  textSize(18);
-  fill(255, 180);
-  text("Tap the screen to continue", width / 2, height - 50);
-
-  end2D();
-  hint(ENABLE_DEPTH_TEST);
-}
-
-// =====================================================
-// Message Screen
-// =====================================================
-function drawMessageScreen() {
-  background(5, 10, 20);
-
-  introTimer += deltaTime / 1000;
-  const textAlpha = min(255, introTimer * 100);
-
-  hint(DISABLE_DEPTH_TEST);
-  begin2D();
-
-  fill(255, textAlpha);
-  noStroke();
-  textAlign(CENTER);
-
-  textSize(28);
-  text("Let's discover songs you don't know from others' perspectives.", width / 2, height / 2);
-
-  textSize(18);
-  fill(255, textAlpha * 0.75);
-  text("Tap to skip", width / 2, height - 50);
-
-  end2D();
-  hint(ENABLE_DEPTH_TEST);
-
-  if (introTimer > 3) {
-    displayMode = 0;
-    introTimer = 0;
-  }
-}
-
-// =====================================================
-// Zoomed Bubble
-// =====================================================
-function drawZoomedBubble() {
-  const t = easeInOutCubic(zoomProgress);
-
-  hint(DISABLE_DEPTH_TEST);
-  begin2D();
-  noStroke();
-  fill(5, 10, 20, 200 * t);
-  rect(0, 0, width, height);
-  end2D();
-  hint(ENABLE_DEPTH_TEST);
-
-  push();
-
-  const bubbleScale = lerp(1, 1.8, t);
-  scale(bubbleScale);
-
-  if (selectedBubble) {
-    hint(DISABLE_DEPTH_TEST);
-    setupBubbleLights();
-    // draw in center (WEBGL origin already center)
-    selectedBubble.drawSoapBubbleSphere(selectedBubble.size * 0.5, 1.0);
-    hint(ENABLE_DEPTH_TEST);
-  }
-
-  if (t > 0.8 && selectedBubble) {
-    selectedBubble.displayMusicRecords();
-  }
-
-  pop();
-
-  if (t > 0.05) drawAvatarOverlayZoom(t);
-
-  if (t > 0.9) {
-    hint(DISABLE_DEPTH_TEST);
-    begin2D();
-    fill(255, 200);
-    noStroke();
-    textAlign(CENTER);
-    textSize(20);
-    text("Tap the record to play the song", width / 2, height - 80);
-    end2D();
-    hint(ENABLE_DEPTH_TEST);
-  }
-}
-
-// =====================================================
-// Music Detail
-// =====================================================
-function drawMusicDetail() {
-  const t = easeInOutCubic(musicDetailProgress);
-
-  hint(DISABLE_DEPTH_TEST);
-  begin2D();
-  noStroke();
-  fill(5, 10, 20, 240 * t);
-  rect(0, 0, width, height);
-  end2D();
-  hint(ENABLE_DEPTH_TEST);
-
-  // Big record in the center (2D-ish draw on WEBGL plane)
-  push();
-  translate(0, -50, 10);
-
-  if (selectedRecord) {
-    push();
-    const recordScale = lerp(1, 12, t);
-    scale(recordScale);
-    rotateZ(selectedRecord.rotation + frameCount * 0.01);
-
-    fill(selectedRecord.recordColor);
-    stroke(0, 150);
-    strokeWeight(2 / recordScale);
-    circle(0, 0, selectedRecord.size);
-
-    fill(100);
-    noStroke();
-    circle(0, 0, selectedRecord.size * 0.3);
-
-    noFill();
-    stroke(0, 100);
-    strokeWeight(1 / recordScale);
-    for (let i = 1; i < 8; i++) circle(0, 0, selectedRecord.size * 0.4 + i * 3);
-
-    fill(255, 60);
-    noStroke();
-    arc(0, 0, selectedRecord.size * 0.8, selectedRecord.size * 0.8, -PI / 3, PI / 3);
-
-    pop();
-  }
-
-  pop();
-
-  if (t > 0.5) drawMusicPlayer(t);
-
-  if (t > 0.7) {
-    hint(DISABLE_DEPTH_TEST);
-    begin2D();
-    fill(255, 200 * (t - 0.7) / 0.3);
-    noStroke();
-    textAlign(CENTER);
-    textSize(18);
-    text("if you like it, lets tap the record", width / 2, height - 60);
-    end2D();
-    hint(ENABLE_DEPTH_TEST);
-  }
-}
-
-// =====================================================
-// Music Player panel (2D)
-// =====================================================
-function drawMusicPlayer(t) {
-  const alpha = map(t, 0.5, 1, 0, 255);
-
-  const panelW = width * 0.62;
-  const panelH = 210;
-  const radius = 18;
-
-  const cx = width / 2;
-  const cy = height * 0.78;
-
-  const info = selectedRecord ? selectedRecord.info : null;
-
-  hint(DISABLE_DEPTH_TEST);
-  begin2D();
-
-  push();
-  translate(cx, cy);
-
-  fill(20, 25, 35, alpha);
-  noStroke();
-  rectMode(CENTER);
-  rect(0, 0, panelW, panelH, radius);
-
-  const topY = -60;
-  const titleY = topY;
-  const artistY = topY + 28;
-  const albumY = topY + 52;
-
-  fill(255, alpha);
-  textAlign(CENTER);
-
-  textSize(24);
-  text(info ? info.title : "—", 0, titleY);
-
-  textSize(18);
-  fill(210, alpha);
-  text(info ? info.artist : "", 0, artistY);
-
-  textSize(15);
-  fill(170, alpha);
-  text(info ? info.album : "", 0, albumY);
-
-  // Play button
-  const btnY = 62;
-  const btnR = 64;
-
-  fill(255, alpha);
-  noStroke();
-  circle(0, btnY, btnR);
-
-  fill(20, 25, 35, alpha);
-  triangle(-10, btnY - 12, -10, btnY + 12, 16, btnY);
-
-  pop();
-
-  end2D();
-  hint(ENABLE_DEPTH_TEST);
-}
-
-// =====================================================
-// Phone Prompt
-// =====================================================
-function drawPhonePrompt() {
-  const t = easeInOutCubic(phonePromptProgress);
-
-  hint(DISABLE_DEPTH_TEST);
-  begin2D();
-
-  noStroke();
-  fill(5, 10, 20, 250);
-  rect(0, 0, width, height);
-
-  push();
-  translate(width / 2, height / 2);
-
-  fill(255, 255 * t);
-  textAlign(CENTER);
-  textSize(32);
-  text("Hold your smartphone on the screen.", 0, -200);
-
-  const blinkAlpha = 150 + 105 * sin(frameCount * 0.05);
-
-  fill(255, blinkAlpha * t);
-  rectMode(CENTER);
-  rect(0, 50, 180, 320, 20);
-
-  fill(200, 220, 255, blinkAlpha * 0.6 * t);
-  rect(0, 40, 160, 280, 10);
-
-  fill(255, blinkAlpha * t);
-  circle(0, 190, 40);
-
-  fill(50, blinkAlpha * t);
-  circle(0, -140, 12);
-
-  for (let i = 1; i <= 3; i++) {
-    noFill();
-    stroke(255, (blinkAlpha * 0.3 * t) / i);
-    strokeWeight(i * 4);
-    rect(0, 50, 180 + i * 20, 320 + i * 20, 20 + i * 5);
-  }
-
-  pop();
-
-  fill(255, 150 * t);
-  noStroke();
-  textAlign(CENTER);
-  textSize(16);
-  text("Tap the black area to return to the previous screen.", width / 2, height - 40);
-
-  end2D();
-  hint(ENABLE_DEPTH_TEST);
-}
-
-// =====================================================
-// Easing
-// =====================================================
-function easeInOutCubic(t) {
-  return t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2;
-}
-
-// =====================================================
-// Audio start (must be called from user gesture)
-// =====================================================
-async function ensureAudioStarted() {
-  if (audioStarted) return;
-  audioStarted = true;
-
+async function loadCatalog() {
   try {
-    // Required on iOS / modern browsers
-    await userStartAudio();
-
-    micIn = new p5.AudioIn();
-    micIn.start();
-
-    micAmp = new p5.Amplitude();
-    micAmp.setInput(micIn);
-    enableMic = true;
-  } catch (e) {
-    enableMic = false;
-    micIn = null;
-    micAmp = null;
-  }
-}
-
-// =====================================================
-// Interaction (mouse + touch)
-// =====================================================
-function mousePressed() {
-  // Start audio on first interaction (safe to call repeatedly)
-  ensureAudioStarted();
-
-  if (displayMode === -2) {
-    displayMode = -1;
-    introTimer = 0;
-    return;
-  }
-
-  if (displayMode === -1) {
-    displayMode = 0;
-    introTimer = 0;
-    return;
-  }
-
-  if (displayMode === 3) {
-    displayMode = 2;
-    phonePromptProgress = 0;
-    return;
-  }
-
-  if (displayMode === 2) {
-    // top-left coords; mouseX/mouseY are already top-left even in WEBGL
-    const distFromCenter = dist(mouseX, mouseY, width / 2, height / 2 - 50);
-    if (distFromCenter < 100) {
-      displayMode = 3;
-      phonePromptProgress = 0;
-    } else if (distFromCenter > 200) {
-      displayMode = 1;
-      selectedRecord = null;
-      musicDetailProgress = 0;
-    }
-    return;
-  }
-
-  if (displayMode === 1) {
-    let recordClicked = false;
-
-    if (selectedBubble && zoomProgress > 0.8 && selectedBubble.records) {
-      const bubbleScale = lerp(1, 1.8, easeInOutCubic(zoomProgress));
-
-      for (const r of selectedBubble.records) {
-        const screenX = width / 2 + r.pos.x * bubbleScale;
-        const screenY = height / 2 + r.pos.y * bubbleScale + selectedBubble.size * 0.15 * bubbleScale;
-        const d = dist(mouseX, mouseY, screenX, screenY);
-
-        if (d < (r.size * bubbleScale) / 2) {
-          selectedRecord = r;
-          displayMode = 2;
-          musicDetailProgress = 0;
-          recordClicked = true;
-          break;
-        }
+    const response = await fetch('assets/catalog.json?v=2');
+    if (!response.ok) throw new Error(`Catalog returned ${response.status}`);
+    const data = await response.json();
+    catalog = new Map(data.tracks.map(track => [track.id, track]));
+    space = new Space(data.worlds);
+    for (const world of data.worlds) {
+      for (const listener of world.listeners) {
+        if (!images.has(listener.portrait)) image(listener.portrait);
       }
     }
+    image('assets/glass-phone.png');
+    startButton.disabled = false;
+    startButton.textContent = 'Touch the screen with your phone';
+  } catch (error) {
+    console.error(error);
+    startButton.textContent = 'Tap to retry';
+    startButton.disabled = false;
+    announce('Music could not be loaded. Tap to retry.');
+  }
+}
 
-    if (!recordClicked) {
-      const distFromCenter = dist(mouseX, mouseY, width / 2, height / 2);
-      if (distFromCenter > 400) {
-        displayMode = 0;
-        selectedBubble = null;
-        selectedRecord = null;
-        zoomProgress = 0;
-      }
-    }
+function musicPath(name) { return `assets/audio/${name}.mp3`; }
 
+function sound(name) {
+  let audio = effects.get(name);
+  if (!audio) {
+    audio = new Audio(musicPath(`se_${name}`));
+    effects.set(name, audio);
+  }
+  audio.currentTime = 0;
+  audio.volume = .6;
+  audio.play().catch(() => {});
+}
+
+function playAmbience(name, volume) {
+  const path = new URL(musicPath(name), document.baseURI).href;
+  if (ambience.src !== path) ambience.src = path;
+  ambience.volume = volume;
+  ambience.play().catch(() => {});
+}
+
+function playPreview() {
+  const track = currentTrack;
+  $('audio-status').hidden = true;
+  preview.play().catch(error => {
+    if (error.name === 'AbortError' || track !== currentTrack || mode !== 'detail') return;
+    $('audio-status').textContent = 'Tap play to retry the preview.';
+    $('audio-status').hidden = false;
+  });
+}
+
+preview.addEventListener('play', syncPlayButton);
+preview.addEventListener('pause', syncPlayButton);
+preview.addEventListener('error', () => {
+  if (mode === 'detail' && currentTrack) {
+    $('audio-status').textContent = 'Preview could not load. Tap play to retry.';
+    $('audio-status').hidden = false;
+  }
+});
+
+function syncPlayButton() {
+  playButton.textContent = preview.paused ? '▶' : '❚❚';
+  playButton.setAttribute('aria-label', preview.paused ? 'Play preview' : 'Pause preview');
+}
+
+function announce(message) {
+  clearTimeout(noticeTimeout);
+  $('notice').textContent = message;
+  noticeTimeout = setTimeout(() => { $('notice').textContent = ''; }, 2500);
+}
+
+function setMode(next) {
+  mode = next;
+  openedAt = performance.now() / 1000;
+  app.dataset.screen = next;
+  for (const scene of scenes) scene.hidden = scene.id !== next;
+  if (next === 'explore') $('world-title').textContent = space.name;
+  if (next === 'inspect') $('listener-title').textContent = selected.listener.name;
+  if (next === 'detail') drawTrackHeading();
+  if (next === 'transfer') {
+    $('phone').hidden = $('return').hidden = $('import-hint').hidden = false;
+    importAt = null;
+  }
+}
+
+function arrive() {
+  pendingTap = null;
+  setMode('explore');
+}
+
+function startOver() {
+  preview.pause();
+  selected = currentTrack = null;
+  pendingTap = null;
+  space.reset();
+  sound('back');
+  playAmbience('bgm_idle', .35);
+  setMode('welcome');
+}
+
+startButton.addEventListener('click', () => {
+  if (!space) {
+    startButton.disabled = true;
+    startButton.textContent = 'Loading music…';
+    loadCatalog();
     return;
   }
+  sound('tap');
+  playAmbience('bgm_idle', .35);
+  setMode('consent');
+});
+$('allow').addEventListener('click', () => {
+  sound('yes');
+  playAmbience('bgm_hub', .18);
+  setMode('intro');
+});
+$('decline').addEventListener('click', () => { sound('no'); setMode('welcome'); });
+$('skip').addEventListener('click', arrive);
+$('exit').addEventListener('click', startOver);
+$('save').addEventListener('click', () => { sound('warp'); setMode('transfer'); });
+$('return').addEventListener('click', returnToRecord);
+$('phone').addEventListener('click', beginImport);
+playButton.addEventListener('click', () => {
+  if (preview.paused) {
+    if (preview.error) preview.load();
+    playPreview();
+  } else {
+    preview.pause();
+  }
+});
 
-  if (displayMode === 0) {
-    for (const b of bubbles) {
-      if (b.isClicked(mouseX, mouseY)) {
-        selectedBubble = b;
-        displayMode = 1;
-        zoomProgress = 0;
-        break;
-      }
+function openBubble(object) {
+  pendingTap = null;
+  selected = object;
+  currentTrack = null;
+  for (const id of selected.listener.tracks) trackArtwork(catalog.get(id));
+  sound('bubble');
+  setMode('inspect');
+}
+
+function openRecord(record) {
+  currentTrack = record.track;
+  $('track-title').textContent = currentTrack.title;
+  $('track-artist').textContent = currentTrack.artist;
+  $('track-album').textContent = currentTrack.album;
+  ambience.pause();
+  sound('record');
+  preview.src = musicPath(currentTrack.id);
+  setMode('detail');
+  playPreview();
+  syncPlayButton();
+}
+
+function returnToRecord() {
+  if (importAt !== null) return;
+  sound('back');
+  setMode('detail');
+}
+
+function returnToBubble() {
+  preview.pause();
+  sound('back');
+  playAmbience('bgm_hub', .18);
+  setMode('inspect');
+}
+
+function beginImport() {
+  if (mode !== 'transfer' || importAt !== null) return;
+  importAt = performance.now() / 1000;
+  $('phone').hidden = $('return').hidden = $('import-hint').hidden = true;
+  const random = seeded(currentTrack.id.charCodeAt(0), currentTrack.id.length);
+  motes = Array.from({ length: 42 }, (_, index) => ({
+    angle: TAU * index / 42 + mix(-.12, .12, random()),
+    delay: random() * .55,
+    path: mix(-.24, .24, random()),
+    color: ['#abdfff', '#cdb3ff', '#ffceef', '#a3fff4'][index % 4],
+    size: mix(.8, 2.7, random())
+  }));
+  sound('import');
+}
+
+function completeImport() {
+  try {
+    const collection = new Set(JSON.parse(localStorage.getItem('window-saved-records') ?? '[]'));
+    collection.add(currentTrack.id);
+    localStorage.setItem('window-saved-records', JSON.stringify([...collection]));
+  } catch {
+    // Playback and the transfer animation also work when private browsing restricts storage.
+  }
+  sound('got');
+  announce(`You got a new song. ${currentTrack.title}.`);
+}
+
+function resize() {
+  width = app.clientWidth;
+  height = app.clientHeight;
+  ratio = Math.min(window.devicePixelRatio || 1, 1.75);
+  canvas.width = Math.ceil(width * ratio);
+  canvas.height = Math.ceil(height * ratio);
+  const unit = Math.min(width, height);
+  const playerTop = height * .683;
+  const recordRadius = Math.min(width * .37, height * .239, 345);
+  const recordY = playerTop - recordRadius - clamp(height * .027, 10, 24);
+  const phoneHeight = Math.min(height * .41, width * .60, 360);
+  const phoneWidth = phoneHeight * 460 / 720;
+  const phoneY = height * .565;
+  layout = { unit, playerTop, recordRadius, recordY, phoneHeight, phoneWidth, phoneY,
+    inspectRadius: unit * .389, titleHeight: clamp(unit * .055, 19, 48) };
+  const sizes = {
+    'start-diameter': clamp(unit * .26, 146, 250),
+    'record-y': recordY, 'record-size': recordRadius * 2,
+    'player-top': playerTop, 'phone-width': phoneWidth, 'phone-height': phoneHeight, 'phone-y': phoneY,
+    'import-hint-top': phoneY - phoneHeight / 2 - clamp(unit * .065, 34, 58)
+  };
+  for (const [key, value] of Object.entries(sizes)) app.style.setProperty(`--${key}`, `${value}px`);
+  if (mode === 'detail') drawTrackHeading();
+}
+
+function drawTrackHeading() {
+  const heading = $('track-heading');
+  const w = heading.clientWidth, h = heading.clientHeight;
+  if (!w || !h || !currentTrack) return;
+  heading.width = Math.ceil(w * ratio);
+  heading.height = Math.ceil(h * ratio);
+  const painter = heading.getContext('2d');
+  painter.scale(ratio, ratio);
+  dotTitle(painter, currentTrack.title, w / 2, h * .56, h * .69, w * .97, '#f1f5ff');
+}
+
+function makeScanlines() {
+  const tile = document.createElement('canvas');
+  tile.width = 1;
+  tile.height = 4;
+  const lines = tile.getContext('2d');
+  lines.fillStyle = 'rgba(136,172,237,.042)';
+  lines.fillRect(0, 1, 1, 1);
+  return ctx.createPattern(tile, 'repeat');
+}
+
+function drawWelcome(time) {
+  const cx = width / 2, y = height * .625;
+  const pulse = .5 + .5 * Math.sin(time * 2.6);
+  const diameter = clamp(layout.unit * (.214 + .054 * pulse), 143, 242);
+  const step = clamp(layout.unit * .0096, 4.3, 8);
+  const wavelength = Math.max(185, layout.unit * .53);
+  ctx.fillStyle = '#0d0e19';
+  ctx.fillRect(0, 0, width, height);
+  for (let x = step / 2; x < width; x += step) {
+    const phase = (x / wavelength + time * .21) % 1;
+    const kick = gaussian((phase - .40) / .036);
+    const swell = gaussian((phase - .58) / .11);
+    const wave = gaussian((phase - .24) / .092);
+    const spread = Math.max(step, step * (1.22 + 10 * kick + 3.3 * swell + 2.1 * wave));
+    const color = Math.sin(x / width * TAU + time * .52) > 0 ? '#7acfea' : '#c184db';
+    for (let offset = -Math.floor(spread / step) * step; offset <= spread; offset += step) {
+      const amount = clamp(1 - Math.abs(offset) / spread);
+      if (amount < .045) continue;
+      const baseline = y + step * 2.2 + offset;
+      const dim = 1 - .78 * gaussian((x - cx) / 102) * gaussian((baseline - y) / 18);
+      ctx.fillStyle = rgba(color, (.18 + amount * .44) * dim);
+      disk(ctx, x, baseline, step * (.12 + .23 * amount));
+      ctx.fill();
     }
+  }
+  ctx.drawImage(rippleImage, cx - diameter / 1.22, y - diameter / 1.22, diameter / .61, diameter / .61);
+  dotTitle(ctx, 'Let’s discover new music.', cx, height * .26, layout.titleHeight, width * .83, '#e4eafe');
+}
+
+function drawConsent(time) {
+  const orbs = [
+    [.28, .33, .19, '#6499ce'], [.69, .4, .25, '#925eac'], [.53, .73, .15, '#889e76']
+  ];
+  for (const [px, py, size, pigment] of orbs) {
+    const x = px * width + Math.sin(time * .42 + px) * 22;
+    const y = py * height + Math.cos(time * .36 + py) * 17;
+    const r = layout.unit * size;
+    const glow = ctx.createRadialGradient(x, y, r * .17, x, y, r * 1.45);
+    glow.addColorStop(0, rgba(pigment, .49));
+    glow.addColorStop(.53, rgba(pigment, .23));
+    glow.addColorStop(1, rgba(pigment, 0));
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - r * 1.5, y - r * 1.5, r * 3, r * 3);
+    glassBubble(ctx, x, y, r, pigment, .39);
   }
 }
 
-function touchStarted() {
-  // Prevent page scroll/zoom
-  mousePressed();
-  return false;
+function drawInspect(now) {
+  const t = ease(clamp((now - openedAt) / .43));
+  const cx = width / 2, cy = height / 2;
+  const radius = mix(selected.radius * .75, layout.inspectRadius, t);
+  glassBubble(ctx, cx, cy, radius, selected.listener.accent);
+  const avatarSize = radius * .255;
+  const avatarY = cy - radius * .81;
+  glassBubble(ctx, cx, avatarY, avatarSize / 2, selected.listener.accent);
+  const portrait = images.get(selected.listener.portrait);
+  if (portrait?.naturalWidth) {
+    imageAt(ctx, portrait, cx, avatarY, avatarSize * .83, avatarSize * .83 * portrait.naturalHeight / portrait.naturalWidth);
+  }
+
+  const records = selected.listener.tracks;
+  recordPositions = [];
+  if (t < .64) return;
+  const clock = motionLess.matches ? 0 : now - openedAt;
+  for (let i = 0; i < records.length; i++) {
+    const angle = i * Math.PI * (3 - Math.sqrt(5)) + clock * .091;
+    const distance = radius * .73 * Math.sqrt((i + .62) / records.length);
+    const x = cx + Math.cos(angle) * distance;
+    const y = cy + Math.sin(angle) * distance * .9 + radius * .08;
+    const r = clamp(radius * (.111 + .028 * ((i * 7) % 5) / 4), 14, 63);
+    const track = catalog.get(records[i]);
+    recordAt(ctx, trackArtwork(track), x, y, r, clock * (i % 2 ? .72 : -.61) + i * .17);
+    recordPositions.push({ x, y, radius: r, track });
+  }
 }
 
-// =====================================================
-// Responsive
-// =====================================================
-function windowResized() {
-  resizeCanvas(windowWidth, windowHeight);
-  pixelDensity(min(2, window.devicePixelRatio || 1));
-
-  // Rebuild scene to fit new viewport
-  rebuildScene();
-
-  // Keep the current mode; if you prefer to reset to mode 0, uncomment:
-  // displayMode = 0;
+function drawDetail(now) {
+  const t = ease(clamp((now - openedAt) / .36));
+  const radius = mix(20, layout.recordRadius, t);
+  const spin = motionLess.matches ? 0 : now * .66;
+  recordAt(ctx, trackArtwork(currentTrack), width / 2, layout.recordY, radius, spin);
+  const pulse = motionLess.matches ? 1 : .5 + .5 * Math.sin((now - openedAt) * 2.25 + .85);
+  if (t > .72) {
+    const y = layout.recordY + radius * .49;
+    const h = clamp(radius * .31, 27, 70);
+    const w = radius * 1.72;
+    ctx.save();
+    ctx.translate(width / 2, y);
+    ctx.scale(1, h / w);
+    const bg = ctx.createRadialGradient(0, 0, 0, 0, 0, w / 2);
+    bg.addColorStop(0, `rgba(3,6,16,${.81 * pulse})`);
+    bg.addColorStop(1, 'rgba(3,6,16,0)');
+    ctx.fillStyle = bg;
+    disk(ctx, 0, 0, w / 2);
+    ctx.fill();
+    ctx.restore();
+    dotTitle(ctx, 'Tap the record to save', width / 2, y, clamp(radius * .14, 12, 28), w * .93, '#fff', pulse);
+  }
 }
+
+function drawTransfer(now) {
+  const cx = width / 2;
+  const { phoneY, phoneHeight, phoneWidth, unit } = layout;
+  const elapsed = importAt === null ? 0 : now - importAt;
+  const light = importAt === null ? 0 : smooth(.02, 1.4, elapsed) * (1 - smooth(2.15, 3.2, elapsed));
+  const bubbleRadius = Math.hypot(width, height) * .49;
+  glassBubble(ctx, cx, height * .54, bubbleRadius, '#a793db', .045 + light * .79);
+  if (light > .005) {
+    const glow = ctx.createRadialGradient(cx, phoneY * .85, 0, cx, phoneY * .85, unit * .66);
+    glow.addColorStop(0, `rgba(202,191,255,${light * .24})`);
+    glow.addColorStop(.35, `rgba(117,179,240,${light * .12})`);
+    glow.addColorStop(1, 'rgba(101,119,221,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  const collectY = phoneY - phoneHeight * .29;
+  if (importAt !== null && elapsed < 1.9) drawMotes(elapsed, cx, collectY);
+  const pulse = smooth(2.39, 2.60, elapsed) * (1 - smooth(2.60, 2.94, elapsed));
+  imageAt(ctx, images.get('assets/glass-phone.png'), cx, phoneY,
+    phoneWidth * (1 + .113 * pulse), phoneHeight * (1 + .113 * pulse));
+
+  if (importAt === null) {
+    const y = phoneY - phoneHeight / 2 - clamp(unit * .10, 55, 90);
+    dotTitle(ctx, 'Import to device', cx, y, clamp(unit * .044, 18, 37), width * .72, '#dfecff');
+  } else if (elapsed > 1.13 && elapsed < 2.51) {
+    const rise = ease(clamp((elapsed - 1.35) / .40));
+    const fall = ease(clamp((elapsed - 1.76) / .72));
+    const y = mix(collectY - phoneHeight * .26 * rise, phoneY + phoneHeight * .15, fall);
+    const radius = unit * .093 * smooth(1.13, 1.52, elapsed) * (1 - .95 * fall);
+    ctx.save();
+    ctx.globalAlpha = 1 - smooth(2.25, 2.51, elapsed);
+    if (radius > 1) recordAt(ctx, trackArtwork(currentTrack), cx, y, radius, elapsed * 1.8);
+    ctx.restore();
+  } else if (elapsed >= 2.95) {
+    if (motes.length) {
+      completeImport();
+      motes.length = 0;
+    }
+    const opacity = smooth(2.95, 3.19, elapsed) * (1 - smooth(4.19, 4.51, elapsed));
+    dotTitle(ctx, 'You got a new song', cx, phoneY - phoneHeight / 2 - 49,
+      clamp(unit * .046, 18, 38), width * .83, '#f1d8fd', opacity);
+    if (elapsed > 4.51) returnToBubble();
+  }
+}
+
+function drawMotes(elapsed, x, y) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const mote of motes) {
+    const progress = clamp((elapsed - mote.delay) / 1.28);
+    if (progress <= 0 || progress >= 1) continue;
+    const position = t => {
+      const speed = 1 - ease(t);
+      const angle = mote.angle + Math.sin(t * Math.PI) * mote.path;
+      return [x + Math.cos(angle) * width * .81 * speed, y + Math.sin(angle) * height * .82 * speed];
+    };
+    const [px, py] = position(progress);
+    const [tx, ty] = position(Math.max(0, progress - .083));
+    const alpha = smooth(0, .15, progress) * (1 - smooth(.72, 1, progress));
+    const tail = Math.hypot(px - tx, py - ty);
+    if (tail > 1) {
+      const streak = ctx.createLinearGradient(tx, ty, px, py);
+      streak.addColorStop(0, rgba(mote.color, 0));
+      streak.addColorStop(.8, rgba(mote.color, alpha * .38));
+      streak.addColorStop(1, rgba(mote.color, alpha * .95));
+      ctx.strokeStyle = streak;
+      ctx.lineWidth = mote.size;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+    }
+    disk(ctx, px, py, mote.size);
+    ctx.shadowColor = mote.color;
+    ctx.shadowBlur = 11;
+    ctx.fillStyle = rgba('#edf9ff', alpha);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+}
+
+function frame(milliseconds) {
+  const now = milliseconds / 1000;
+  const dt = Math.min(.05, now - (previousFrame || now));
+  previousFrame = now;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.fillStyle = '#030408';
+  ctx.fillRect(0, 0, width, height);
+  const animationTime = motionLess.matches ? 0 : now;
+  switch (mode) {
+    case 'welcome': drawWelcome(animationTime); break;
+    case 'consent': drawConsent(animationTime); break;
+    case 'intro':
+      dotTitle(ctx, 'Enter the unknown feed.', width / 2, height * .47, layout.titleHeight, width * .8,
+        '#f5d7f1', smooth(0, .75, now - openedAt));
+      if (now - openedAt > 2.8) arrive();
+      break;
+    case 'explore':
+      if (!pointers.size) space.coast(dt);
+      if (!motionLess.matches) worldTime += dt;
+      visible = space.draw(ctx, width, height, ratio, worldTime, images);
+      break;
+    case 'warp': {
+      const progress = clamp((now - openedAt) / (motionLess.matches ? .65 : 2.75));
+      if (progress > .63 && !warped) {
+        space.swap();
+        warped = true;
+      }
+      if (progress < .25 || progress > .72) space.draw(ctx, width, height, ratio, worldTime, images);
+      drawWormhole(ctx, width, height, warpOrigin, progress);
+      if (progress === 1) arrive();
+      break;
+    }
+    case 'inspect': space.drawStars(ctx, width, height); drawInspect(now); break;
+    case 'detail': space.drawStars(ctx, width, height); drawDetail(now); break;
+    case 'transfer': drawTransfer(now); break;
+  }
+  ctx.fillStyle = scanlines;
+  ctx.fillRect(0, 0, width, height);
+  requestAnimationFrame(frame);
+}
+
+function hit(x, y, point) {
+  return Math.hypot(x - (point.px ?? point.x), y - (point.py ?? point.y)) <= point.radius;
+}
+
+function tap(x, y) {
+  if (mode === 'welcome' && space) { startButton.click(); return; }
+  if (mode === 'intro') { arrive(); return; }
+  if (mode === 'explore') {
+    const target = [...visible].reverse().find(object => object.listener && hit(x, y, object));
+    if (target) { openBubble(target); return; }
+    if (visible.some(object => hit(x, y, object))) { pendingTap = null; return; }
+    const now = performance.now();
+    if (pendingTap && now - pendingTap.time < 390 && Math.hypot(x - pendingTap.x, y - pendingTap.y) < 42) {
+      warpOrigin = { x, y };
+      pendingTap = null;
+      warped = false;
+      sound('warp');
+      setMode('warp');
+    } else {
+      pendingTap = { x, y, time: now };
+    }
+  } else if (mode === 'inspect') {
+    const record = recordPositions.find(object => hit(x, y, object));
+    if (record) openRecord(record);
+    else if (Math.hypot(x - width / 2, y - height / 2) > layout.inspectRadius + 14) arrive();
+  } else if (mode === 'detail') returnToBubble();
+  else if (mode === 'transfer') returnToRecord();
+}
+
+function pointer(event) {
+  const bounds = canvas.getBoundingClientRect();
+  return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+}
+
+function pair() {
+  const [a, b] = pointers.values();
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+}
+
+canvas.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  canvasTap = null;
+  const point = pointer(event);
+  pointers.set(event.pointerId, point);
+  canvas.setPointerCapture(event.pointerId);
+  if (pointers.size === 1) gesture = { start: point, dragged: false, time: event.timeStamp };
+  else {
+    gesture.dragged = true;
+    pendingTap = null;
+  }
+  if (space) space.velocity.x = space.velocity.y = 0;
+});
+
+canvas.addEventListener('pointermove', event => {
+  const last = pointers.get(event.pointerId);
+  if (!last) return;
+  const point = pointer(event);
+  const before = pointers.size > 1 ? pair() : null;
+  pointers.set(event.pointerId, point);
+  if (mode !== 'explore') return;
+  if (before) {
+    const after = pair();
+    space.pan(after.x - before.x, after.y - before.y);
+    space.zoomAt(after.distance / Math.max(1, before.distance), after.x, after.y, width, height);
+    return;
+  }
+  if (!gesture.dragged && Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) >= 6) {
+    gesture.dragged = true;
+    pendingTap = null;
+    space.pan(point.x - gesture.start.x, point.y - gesture.start.y);
+  } else if (gesture.dragged) {
+    const dx = point.x - last.x, dy = point.y - last.y;
+    const seconds = Math.max(.013, (event.timeStamp - gesture.time) / 1000);
+    space.pan(dx, dy);
+    space.velocity.x = clamp(dx / seconds, -1300, 1300) * .44;
+    space.velocity.y = clamp(dy / seconds, -1300, 1300) * .44;
+  }
+  gesture.time = event.timeStamp;
+});
+
+function release(event) {
+  if (!pointers.delete(event.pointerId) || pointers.size) return;
+  const wasTap = gesture && !gesture.dragged && event.type === 'pointerup';
+  if (space && (event.type !== 'pointerup' || event.timeStamp - gesture.time > 100)) {
+    space.velocity.x = space.velocity.y = 0;
+  }
+  gesture = null;
+  canvasTap = wasTap ? pointer(event) : null;
+}
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('lostpointercapture', release);
+canvas.addEventListener('click', () => {
+  if (!canvasTap) return;
+  const { x, y } = canvasTap;
+  canvasTap = null;
+  tap(x, y);
+});
+
+canvas.addEventListener('wheel', event => {
+  if (mode !== 'explore') return;
+  event.preventDefault();
+  pendingTap = null;
+  const { x, y } = pointer(event);
+  const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
+  space.zoomAt(Math.exp(clamp(-event.deltaY * scale * .00165, -.70, .70)), x, y, width, height);
+}, { passive: false });
+
+document.addEventListener('keydown', event => {
+  if (mode === 'explore' && ['+', '=', '-'].includes(event.key)) {
+    space.zoomAt(event.key === '-' ? 1 / 1.19 : 1.19, width / 2, height / 2, width, height);
+  }
+  if (event.key === 'Escape') {
+    if (mode === 'explore') startOver();
+    else if (mode === 'inspect') arrive();
+    else if (mode === 'detail') returnToBubble();
+    else if (mode === 'transfer') returnToRecord();
+  }
+});
+
+new ResizeObserver(resize).observe(app);
+resize();
+loadCatalog();
+requestAnimationFrame(frame);

@@ -1,0 +1,299 @@
+{
+  "tracks": [
+    {
+      "id": "midnight",
+      "title": "Midnight Dreams",
+      "artist": "The Dreamers",
+      "album": "Night Sessions"
+    },
+    {
+      "id": "summer",
+      "title": "Summer Breeze",
+      "artist": "Soul Collective",
+      "album": "Golden Hour"
+    },
+    {
+      "id": "electric",
+      "title": "Electric Soul",
+      "artist": "Digital Hearts",
+      "album": "Future Sounds"
+    },
+    {
+      "id": "neon",
+      "title": "Neon Lights",
+      "artist": "Night Riders",
+      "album": "Endless Journey"
+    },
+    {
+      "id": "ocean",
+      "title": "Ocean Waves",
+      "artist": "Wave Makers",
+      "album": "Deep Blue"
+    },
+    {
+      "id": "city",
+      "title": "City Pulse",
+      "artist": "Urban Sound",
+      "album": "Metropolitan"
+    },
+    {
+      "id": "uw01",
+      "title": "Soft Relay",
+      "artist": "Hinge Arithmetic",
+      "album": "Post-punk / 7-beat pop"
+    },
+    {
+      "id": "uw02",
+      "title": "Borrowed Voltage",
+      "artist": "Relay Clerk",
+      "album": "Alternative hip-hop / broken electro"
+    },
+    {
+      "id": "uw03",
+      "title": "Wet Antenna",
+      "artist": "Antenna Reservoir",
+      "album": "Steppers dub / indie guitar"
+    },
+    {
+      "id": "uw04",
+      "title": "Exit Light, Bent",
+      "artist": "Plaster Eclipse",
+      "album": "Psychedelic rock / tape collage"
+    },
+    {
+      "id": "uw05",
+      "title": "Tin Orchid",
+      "artist": "Kick Kiln",
+      "album": "Gqom-inspired club / post-punk"
+    },
+    {
+      "id": "uw06",
+      "title": "Jelly Teeth",
+      "artist": "Heel Circuit",
+      "album": "Footwork / cut-up pop"
+    },
+    {
+      "id": "uw07",
+      "title": "Ghost Receipt",
+      "artist": "Carbon Counterform",
+      "album": "Minimal wave / private press"
+    },
+    {
+      "id": "uw08",
+      "title": "Inside the Reed",
+      "artist": "Low-Reed Annex",
+      "album": "Electroacoustic / chamber pop"
+    },
+    {
+      "id": "uw09",
+      "title": "Cold Lip Gloss",
+      "artist": "Mirror Lacuna",
+      "album": "Deconstructed club / hyperpop"
+    },
+    {
+      "id": "uw10",
+      "title": "Room Tone for Two",
+      "artist": "Palm Static Room",
+      "album": "Tape ambient / slowcore"
+    }
+  ],
+  "worlds": [
+    {
+      "name": "Unknown World",
+      "listeners": [
+        {
+          "name": "Unknown World",
+          "accent": "#78ADC3",
+          "portrait": "assets/avatars/avatar1.png",
+          "tracks": [
+            "uw01",
+            "uw02",
+            "uw03",
+            "uw04",
+            "uw05",
+            "uw06",
+            "uw07",
+            "uw08",
+            "uw09",
+            "uw10"
+          ]
+        },
+        {
+          "name": "Listener 02",
+          "accent": "#C88666",
+          "portrait": "assets/avatars/avatar2.png",
+          "tracks": [
+            "uw08",
+            "electric",
+            "uw10",
+            "uw01",
+            "ocean",
+            "uw06",
+            "uw04",
+            "uw05",
+            "uw09",
+            "neon"
+          ]
+        },
+        {
+          "name": "Listener 03",
+          "accent": "#AB9DD9",
+          "portrait": "assets/avatars/avatar3.png",
+          "tracks": [
+            "uw01",
+            "summer",
+            "uw10",
+            "uw03",
+            "uw06",
+            "uw09",
+            "uw04",
+            "city",
+            "neon",
+            "midnight"
+          ]
+        },
+        {
+          "name": "Listener 04",
+          "accent": "#D993AF",
+          "portrait": "assets/avatars/avatar4.png",
+          "tracks": [
+            "uw09",
+            "uw10",
+            "neon",
+            "uw03",
+            "uw02",
+            "uw08",
+            "uw06",
+            "ocean",
+            "uw05",
+            "electric"
+          ]
+        },
+        {
+          "name": "Listener 05",
+          "accent": "#A1BE80",
+          "portrait": "assets/avatars/avatar5.png",
+          "tracks": [
+            "uw10",
+            "summer",
+            "electric",
+            "uw06",
+            "neon",
+            "uw09",
+            "uw04",
+            "uw05",
+            "uw02",
+            "city"
+          ]
+        },
+        {
+          "name": "Listener 06",
+          "accent": "#83AEDA",
+          "portrait": "assets/avatars/avatar6.png",
+          "tracks": [
+            "uw09",
+            "summer",
+            "uw05",
+            "neon",
+            "ocean",
+            "uw10",
+            "uw04",
+            "uw07",
+            "midnight",
+            "uw01"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Clay World",
+      "listeners": [
+        {
+          "name": "Clay Listener 01",
+          "accent": "#7FC1BD",
+          "portrait": "avatar1.png",
+          "tracks": [
+            "city",
+            "uw10",
+            "summer",
+            "neon",
+            "ocean",
+            "uw09",
+            "uw05",
+            "uw01",
+            "midnight",
+            "uw03"
+          ]
+        },
+        {
+          "name": "Clay Listener 02",
+          "accent": "#C88666",
+          "portrait": "avatar2.png",
+          "tracks": [
+            "uw05",
+            "midnight",
+            "uw08",
+            "ocean",
+            "summer",
+            "uw09",
+            "city",
+            "uw06",
+            "uw07",
+            "electric"
+          ]
+        },
+        {
+          "name": "Clay Listener 03",
+          "accent": "#AB9DD9",
+          "portrait": "avatar3.png",
+          "tracks": [
+            "electric",
+            "uw09",
+            "ocean",
+            "summer",
+            "uw04",
+            "uw08",
+            "uw02",
+            "midnight",
+            "uw05",
+            "uw01"
+          ]
+        },
+        {
+          "name": "Clay Listener 04",
+          "accent": "#D993AF",
+          "portrait": "assets/avatars/clay/avatar4.png",
+          "tracks": [
+            "summer",
+            "uw07",
+            "uw05",
+            "midnight",
+            "ocean",
+            "city",
+            "uw06",
+            "uw08",
+            "uw04",
+            "uw02"
+          ]
+        },
+        {
+          "name": "Clay Listener 05",
+          "accent": "#A1BE80",
+          "portrait": "assets/avatars/clay/avatar5.png",
+          "tracks": [
+            "uw02",
+            "neon",
+            "uw03",
+            "uw04",
+            "uw10",
+            "midnight",
+            "city",
+            "summer",
+            "uw08",
+            "electric"
+          ]
+        }
+      ]
+    }
+  ]
+}
