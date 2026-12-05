@@ -1,15 +1,16 @@
-import { Space } from './space.js?v=4';
+import { Space } from './space.js';
+import { createCompatibleSpace } from './compatible-space.js';
+import musicData from './assets/catalog.json';
 import { TAU, clamp, disk, dotTitle, drawWormhole, ease, gaussian, glassBubble, imageAt,
-  mix, recordAt, rgba, seeded, smooth } from './visuals.js?v=4';
+  mix, recordAt, rgba, seeded, smooth } from './visuals.js';
 
 const $ = id => document.getElementById(id);
 const app = $('app');
-const entry = window.musicEntry;
 const canvas = $('scene');
 const ctx = canvas.getContext('2d', { alpha: false });
 const scenes = [...app.querySelectorAll('section')];
-const skipButton = $('skip');
-const skipLabel = $('skip-label');
+const catalog = new Map(musicData.tracks.map(track => [track.id, track]));
+const space = new Space(musicData.worlds);
 const playButton = $('play');
 const audioStatus = $('audio-status');
 const preview = new Audio();
@@ -19,18 +20,19 @@ const previewExtension = preview.canPlayType('audio/mp4; codecs="mp4a.40.2"') ? 
 const ambience = new Audio();
 ambience.loop = true;
 ambience.preload = 'none';
+const compatibleSpace = createCompatibleSpace(space, catalog, musicPath, () => ambience.pause());
 const effects = new Map();
 const images = new Map();
 const pointers = new Map();
 const motionLess = matchMedia('(prefers-reduced-motion: reduce)');
-const scanlines = makeScanlines();
+const scanlines = ctx ? makeScanlines() : null;
 
 let width = 1, height = 1, ratio = 1;
 let mode = 'welcome', openedAt = 0, worldTime = 0, previousFrame = 0;
-let space, catalog, selected, currentTrack, recordPositions = [], visible = [], layout;
+let selected, currentTrack, recordPositions = [], visible = [], layout;
 let pendingTap, gesture, canvasTap, warpOrigin, warped, importAt, motes;
-let noticeTimeout, catalogRequest, previewTimer;
-let catalogFailed = false, waitingForWorld = false;
+let noticeTimeout, previewTimer, introTimer;
+let graphicsAvailable = Boolean(ctx);
 
 function image(src, fallback, priority) {
   if (images.has(src)) return images.get(src);
@@ -57,44 +59,6 @@ function trackArtwork(track, detail = false) {
   return enlarged.complete && enlarged.naturalWidth ? enlarged : thumbnail;
 }
 
-function loadCatalog() {
-  if (catalogRequest || space) return;
-  catalogFailed = false;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
-  catalogRequest = fetch('assets/catalog.json?v=2', { signal: controller.signal })
-    .then(response => {
-      if (!response.ok) throw new Error(`Catalog returned ${response.status}`);
-      return response.json();
-    })
-    .then(data => {
-      catalog = new Map(data.tracks.map(track => [track.id, track]));
-      space = new Space(data.worlds);
-      if (mode === 'intro') prepareEntrance();
-      if (waitingForWorld) arrive();
-    })
-    .catch(error => {
-      console.error(error);
-      catalogFailed = true;
-      if (waitingForWorld) showCatalogProgress();
-    })
-    .finally(() => {
-      clearTimeout(timer);
-      catalogRequest = null;
-    });
-}
-
-function prepareEntrance() {
-  if (space) {
-    for (const listener of space.worlds[0].listeners.slice(0, 2)) portrait(listener, 'high');
-  }
-}
-
-function showCatalogProgress() {
-  skipButton.disabled = !catalogFailed;
-  skipLabel.textContent = catalogFailed ? 'Tap to retry loading music' : 'Loading music…';
-}
-
 function previewStatus(message = '') {
   clearTimeout(previewTimer);
   audioStatus.textContent = message;
@@ -110,29 +74,34 @@ function showPreviewProgress() {
 
 function musicPath(name) { return `assets/audio/${name}.${name.startsWith('se_') ? 'mp3' : previewExtension}`; }
 
+function playAudio(audio) {
+  const result = audio.play();
+  return result || Promise.resolve();
+}
+
 function sound(name) {
   let audio = effects.get(name);
   if (!audio) {
     audio = new Audio(musicPath(`se_${name}`));
     effects.set(name, audio);
   }
-  audio.currentTime = 0;
+  if (audio.readyState > 0) audio.currentTime = 0;
   audio.volume = .6;
-  audio.play().catch(() => {});
+  playAudio(audio).catch(() => {});
 }
 
 function playAmbience(name, volume) {
   const path = new URL(musicPath(name), document.baseURI).href;
   if (ambience.src !== path) ambience.src = path;
   ambience.volume = volume;
-  ambience.play().catch(() => {});
+  playAudio(ambience).catch(() => {});
 }
 
 function playPreview() {
   const track = currentTrack;
   previewStatus();
   showPreviewProgress();
-  preview.play().catch(error => {
+  playAudio(preview).catch(error => {
     if (error.name === 'AbortError' || track !== currentTrack || mode !== 'detail') return;
     previewStatus('Tap play to retry the preview.');
   });
@@ -161,18 +130,22 @@ function announce(message) {
 }
 
 function setMode(next) {
+  clearTimeout(introTimer);
   mode = next;
   openedAt = performance.now() / 1000;
   app.dataset.screen = next;
   for (const scene of scenes) scene.hidden = scene.id !== next;
-  if (next === 'consent') drawConsentHeading();
+  if (next === 'consent' && graphicsAvailable) drawConsentHeading();
   if (next === 'intro') {
-    skipLabel.textContent = 'Tap to skip';
-    skipButton.disabled = false;
-    prepareEntrance();
-    loadCatalog();
+    introTimer = setTimeout(arrive, 2450);
+    if (graphicsAvailable) {
+      for (const listener of space.worlds[0].listeners.slice(0, 2)) portrait(listener, 'high');
+    }
   }
-  if (next === 'explore') $('world-title').textContent = space.name;
+  if (next === 'explore') {
+    $('world-title').textContent = space.name;
+    if (!graphicsAvailable) compatibleSpace.render();
+  }
   if (next === 'inspect') $('listener-title').textContent = selected.listener.name;
   if (next === 'detail') drawTrackHeading();
   if (next === 'transfer') {
@@ -182,24 +155,19 @@ function setMode(next) {
 }
 
 function arrive() {
-  if (!space) {
-    waitingForWorld = true;
-    showCatalogProgress();
-    return;
-  }
-  waitingForWorld = false;
   pendingTap = null;
   setMode('explore');
 }
 
 function startOver() {
   preview.pause();
+  compatibleSpace.stop();
   selected = currentTrack = null;
   pendingTap = null;
   space.reset();
+  setMode('welcome');
   sound('back');
   playAmbience('bgm_idle', .35);
-  setMode('welcome');
 }
 
 function changeEntry(next, cue) {
@@ -208,6 +176,10 @@ function changeEntry(next, cue) {
   if (next === 'consent') playAmbience('bgm_idle', .35);
   if (next === 'intro') playAmbience('bgm_hub', .18);
 }
+$('begin').addEventListener('click', () => changeEntry('consent', 'tap'));
+$('allow').addEventListener('click', () => changeEntry('intro', 'yes'));
+$('decline').addEventListener('click', () => changeEntry('intro', 'no'));
+$('skip').addEventListener('click', arrive);
 $('exit').addEventListener('click', startOver);
 $('save').addEventListener('click', () => { sound('warp'); setMode('transfer'); });
 $('return').addEventListener('click', returnToRecord);
@@ -306,8 +278,8 @@ function resize() {
     'import-hint-top': phoneY - phoneHeight / 2 - clamp(unit * .065, 34, 58)
   };
   for (const [key, value] of Object.entries(sizes)) app.style.setProperty(`--${key}`, `${value}px`);
-  if (mode === 'detail') drawTrackHeading();
-  if (mode === 'consent') drawConsentHeading();
+  if (graphicsAvailable && mode === 'detail') drawTrackHeading();
+  if (graphicsAvailable && mode === 'consent') drawConsentHeading();
 }
 
 function drawConsentHeading() {
@@ -317,6 +289,7 @@ function drawConsentHeading() {
   heading.width = Math.ceil(w * ratio);
   heading.height = Math.ceil(h * ratio);
   const painter = heading.getContext('2d');
+  if (!painter) return;
   painter.scale(ratio, ratio);
   dotTitle(painter, 'Share your device info?', w / 2, h / 2, 25, w * .98, '#f1f4ff');
   app.dataset.consentPainted = 'true';
@@ -329,6 +302,7 @@ function drawTrackHeading() {
   heading.width = Math.ceil(w * ratio);
   heading.height = Math.ceil(h * ratio);
   const painter = heading.getContext('2d');
+  if (!painter) return;
   painter.scale(ratio, ratio);
   dotTitle(painter, currentTrack.title, w / 2, h * .56, h * .69, w * .97, '#f1f5ff');
 }
@@ -539,7 +513,6 @@ function frame(milliseconds) {
     case 'intro':
       dotTitle(ctx, 'Enter the unknown feed.', width / 2, height / 2 - 20, 32, width * .72,
         '#f5d7f1', smooth(0, .75, now - openedAt));
-      if (now - openedAt > 2.8 && !waitingForWorld) arrive();
       break;
     case 'explore':
       if (!pointers.size) space.coast(dt);
@@ -565,7 +538,6 @@ function frame(milliseconds) {
     ctx.fillStyle = scanlines;
     ctx.fillRect(0, 0, width, height);
   }
-  requestAnimationFrame(frame);
 }
 
 function hit(x, y, point) {
@@ -610,7 +582,7 @@ canvas.addEventListener('pointerdown', event => {
   canvasTap = null;
   const point = pointer(event);
   pointers.set(event.pointerId, point);
-  canvas.setPointerCapture(event.pointerId);
+  if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
   if (pointers.size === 1) gesture = { start: point, dragged: false, time: event.timeStamp };
   else {
     gesture.dragged = true;
@@ -658,7 +630,12 @@ function release(event) {
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('lostpointercapture', release);
-canvas.addEventListener('click', () => {
+canvas.addEventListener('click', event => {
+  if (!('PointerEvent' in window)) {
+    const point = pointer(event);
+    tap(point.x, point.y);
+    return;
+  }
   if (!canvasTap) return;
   const { x, y } = canvasTap;
   canvasTap = null;
@@ -686,17 +663,35 @@ document.addEventListener('keydown', event => {
   }
 });
 
+function useCompatibleSpace(error) {
+  if (error) console.warn('Canvas rendering stopped; using the HTML bubble space.', error);
+  graphicsAvailable = false;
+  canvas.hidden = true;
+  app.dataset.compatible = 'true';
+  delete app.dataset.engineReady;
+  delete app.dataset.consentPainted;
+  delete app.dataset.welcomePainted;
+  if (mode === 'explore' || mode === 'warp' || mode === 'inspect' || mode === 'detail' || mode === 'transfer') {
+    preview.pause();
+    arrive();
+  }
+}
+
+function animate(time) {
+  try {
+    frame(time);
+    requestAnimationFrame(animate);
+  } catch (error) {
+    useCompatibleSpace(error);
+  }
+}
+
 if ('ResizeObserver' in window) new ResizeObserver(resize).observe(app);
 else window.addEventListener('resize', resize);
-setMode(app.dataset.screen);
 resize();
-loadCatalog();
-entry.change = changeEntry;
-entry.explore = () => {
-  if (catalogFailed) loadCatalog();
-  arrive();
-};
-if (entry.pending) entry.explore();
-entry.ready();
-app.dataset.engineReady = 'true';
-requestAnimationFrame(frame);
+if (graphicsAvailable) {
+  app.dataset.engineReady = 'true';
+  requestAnimationFrame(animate);
+} else {
+  useCompatibleSpace();
+}

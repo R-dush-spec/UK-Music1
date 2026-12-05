@@ -1,4 +1,4 @@
-import { TAU, clamp, disk, gaussian, glassBubble, imageAt, mix, rgba, seeded, smooth } from './visuals.js?v=4';
+import { TAU, clamp, disk, gaussian, glassBubble, imageAt, mix, rgba, seeded, smooth } from './visuals.js';
 
 const NEAR_ENTRY = [[-1, 0], [0, -1], [1, 0], [0, 1], [-1, -1], [1, -1]];
 const SIZE_TIERS = [.8, 1, 1.25];
