@@ -5,21 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#080911">
   <title>WINDOW · Bubble Music Universe</title>
-  <link rel="stylesheet" href="style.css?v=2">
-  <link rel="modulepreload" href="space.js?v=3">
-  <link rel="modulepreload" href="visuals.js?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="modulepreload" href="space.js?v=4">
+  <link rel="modulepreload" href="visuals.js?v=4">
 </head>
 <body>
   <main id="app" data-screen="welcome" aria-label="Bubble Music Universe">
     <canvas id="scene" aria-label="Interactive music bubble space"></canvas>
+    <div class="welcome-poster" aria-hidden="true">
+      <p>Let’s discover new music.</p>
+      <picture>
+        <source media="(orientation: portrait)" srcset="assets/entry/welcome-tall.webp">
+        <img src="assets/entry/welcome-wide.webp" alt="" fetchpriority="high">
+      </picture>
+    </div>
+    <picture class="consent-backdrop" aria-hidden="true">
+      <source media="(orientation: portrait)" srcset="assets/entry/consent-tall.webp">
+      <img src="assets/entry/consent-wide.webp" alt="" loading="lazy">
+    </picture>
     <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <section id="welcome" class="overlay">
       <h1 class="sr-only">Let's discover new music.</h1>
-      <button id="begin" class="start-target" type="button" disabled>Touch the screen with your phone</button>
+      <button id="begin" class="start-target" type="button"><span>Touch the screen with your phone</span></button>
     </section>
     <section id="consent" class="overlay" hidden aria-label="Start exploring">
       <div class="consent-card glass">
         <h2>Share your device info?</h2>
+        <canvas id="consent-heading" aria-hidden="true"></canvas>
         <p>Explore music bubbles you haven’t met.<br>This demo does not access your device information.</p>
         <div class="consent-actions">
           <button id="allow" class="glass" type="button">Yes</button>
@@ -28,7 +40,8 @@
       </div>
     </section>
     <section id="intro" class="overlay" hidden>
-      <button id="skip" class="footer-action" type="button">Tap to skip</button>
+      <p class="intro-fallback">Enter the unknown feed.</p>
+      <button id="skip" class="intro-target" type="button"><span id="skip-label">Tap to skip</span></button>
     </section>
     <section id="explore" class="overlay" hidden>
       <span id="world-title" class="top-note"></span>
@@ -57,6 +70,50 @@
     </section>
     <p id="notice" class="sr-only" role="status"></p>
   </main>
-  <script type="module" src="sketch.js?v=3"></script>
+  <script>
+    (function () {
+      var app = document.getElementById('app');
+      var skip = document.getElementById('skip-label');
+      var entry = window.musicEntry = { pending: false, unavailable: false };
+      var timeout;
+
+      function go(screen, cue) {
+        if (entry.change) {
+          entry.change(screen, cue);
+          return;
+        }
+        app.dataset.screen = screen;
+        ['welcome', 'consent', 'intro'].forEach(function (name) {
+          document.getElementById(name).hidden = name !== screen;
+        });
+        if (screen === 'intro' && entry.unavailable) skip.textContent = 'Tap to reload';
+      }
+
+      entry.fail = function () {
+        clearTimeout(timeout);
+        entry.unavailable = true;
+        skip.textContent = 'Tap to reload';
+      };
+      entry.ready = function () {
+        clearTimeout(timeout);
+        entry.unavailable = false;
+      };
+
+      document.getElementById('begin').addEventListener('click', function () { go('consent', 'tap'); });
+      document.getElementById('allow').addEventListener('click', function () { go('intro', 'yes'); });
+      document.getElementById('decline').addEventListener('click', function () { go('welcome', 'no'); });
+      document.getElementById('skip').addEventListener('click', function () {
+        if (entry.explore) entry.explore();
+        else if (entry.unavailable) window.location.reload();
+        else {
+          entry.pending = true;
+          skip.textContent = 'Loading music…';
+          clearTimeout(timeout);
+          timeout = setTimeout(entry.fail, 8000);
+        }
+      });
+    }());
+  </script>
+  <script type="module" src="sketch.js?v=4" onerror="window.musicEntry.fail()"></script>
 </body>
 </html>

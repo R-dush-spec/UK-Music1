@@ -3,7 +3,7 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #eff5ff;
   background: #080911;
-  --hairline: #94dce153;
+  --hairline: #78f0ff70;
 }
 
 * { box-sizing: border-box; }
@@ -30,33 +30,59 @@ button:focus-visible { outline: 2px solid #b8eef9; outline-offset: 5px; }
 .overlay, .frame { pointer-events: none; }
 .overlay button { pointer-events: auto; }
 
+.welcome-poster, .consent-backdrop { display: none; position: absolute; inset: 0; pointer-events: none; }
+[data-screen="welcome"]:not([data-welcome-painted]) .welcome-poster,
+[data-screen="consent"] .consent-backdrop { display: block; }
+.welcome-poster { background: #0c0d17; }
+.welcome-poster img, .consent-backdrop img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.welcome-poster p, .intro-fallback {
+  position: absolute;
+  left: 50%;
+  top: 25.8%;
+  transform: translate(-50%, -50%);
+  width: 84%;
+  margin: 0;
+  text-align: center;
+  color: #e5eaff;
+  font: 500 clamp(16px, 3.4vmin, 40px) ui-monospace, monospace;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.intro-fallback { top: calc(50% - 20px); color: #f4cae9; }
+[data-engine-ready] .intro-fallback { display: none; }
+
 .frame i {
   position: absolute;
   width: clamp(20px, 3.2vw, 40px);
   height: clamp(20px, 3.2vw, 40px);
-  border: 1px solid var(--hairline);
+  border: 2px solid var(--hairline);
 }
-.frame i:nth-child(1) { top: var(--frame-inset); left: var(--frame-inset); border-width: 1px 0 0 1px; }
-.frame i:nth-child(2) { top: var(--frame-inset); right: var(--frame-inset); border-width: 1px 1px 0 0; }
-.frame i:nth-child(3) { bottom: var(--frame-inset); left: var(--frame-inset); border-width: 0 0 1px 1px; }
-.frame i:nth-child(4) { bottom: var(--frame-inset); right: var(--frame-inset); border-width: 0 1px 1px 0; }
+.frame i:nth-child(1) { top: var(--frame-inset); left: var(--frame-inset); border-width: 2px 0 0 2px; }
+.frame i:nth-child(2) { top: var(--frame-inset); right: var(--frame-inset); border-width: 2px 2px 0 0; }
+.frame i:nth-child(3) { bottom: var(--frame-inset); left: var(--frame-inset); border-width: 0 0 2px 2px; }
+.frame i:nth-child(4) { bottom: var(--frame-inset); right: var(--frame-inset); border-width: 0 2px 2px 0; }
 [data-screen="explore"] .frame i:last-child, [data-screen="transfer"] .frame i:last-child { opacity: 0; }
 
-.start-target {
+.start-target, .intro-target {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.start-target span {
   position: absolute;
   left: 50%;
   top: 62.5%;
   transform: translate(-50%, -50%);
-  width: var(--start-diameter, 190px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  padding: 20px;
+  width: max-content;
+  max-width: calc(100% - 36px);
   color: #f2f5ff;
   font-size: clamp(12px, 1.5vw, 16px);
   text-wrap: balance;
   text-shadow: 0 2px 8px #05070d;
 }
-.start-target:disabled { color: #c9d4ec; cursor: default; }
+.start-target:focus-visible, .intro-target:focus-visible { outline-offset: -6px; }
+.intro-target:disabled { cursor: wait; }
 
 .glass {
   background: linear-gradient(140deg, #b7caff20, #060b17b9 50%, #aecaff16);
@@ -70,26 +96,34 @@ button:focus-visible { outline: 2px solid #b8eef9; outline-offset: 5px; }
   position: absolute;
   top: 50%;
   left: 50%;
-  width: min(82vw, 740px);
+  width: min(78vw, 900px);
+  height: min(78vh, 340px);
   transform: translate(-50%, -50%);
   border-radius: 26px;
   text-align: center;
-  padding: clamp(14px, 4vh, 44px) clamp(14px, 5vw, 64px);
+  background: linear-gradient(135deg, #a9b9d131, #12152023 70%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .consent-card h2 {
+  position: absolute;
+  inset: 10% 7% auto;
   color: #f0f4ff;
   margin: 0;
   font: 500 clamp(17px, 3vw, 29px) ui-monospace, monospace;
   letter-spacing: 0.10em;
   text-transform: uppercase;
 }
-.consent-card p { color: #d7e2f4; margin: 12px 0 24px; font-size: clamp(12px, 1.8vw, 15px); line-height: 1.5; }
-.consent-actions { display: flex; gap: clamp(12px, 3vw, 36px); justify-content: center; }
-.consent-actions button { width: min(34vw, 174px); min-height: 44px; border-radius: 24px; text-transform: uppercase; letter-spacing: .15em; }
+#consent-heading { position: absolute; inset: 10% 10% auto; width: 80%; height: 20%; visibility: hidden; }
+[data-consent-painted] #consent-heading { visibility: visible; }
+[data-consent-painted] .consent-card h2 { opacity: 0; }
+.consent-card p { position: absolute; inset: 34% 6% auto; color: #d7e2f4; margin: 0; font-size: clamp(12px, 1.9vmin, 16px); line-height: 1.55; }
+.consent-actions { position: absolute; inset: 65% 4% auto; display: flex; gap: clamp(12px, 3vw, 30px); justify-content: center; }
+.consent-actions button { width: min(35%, 220px); min-height: clamp(44px, 7vmin, 58px); border-radius: 24px; text-transform: uppercase; }
 .consent-actions button:first-child { background-color: #2763694b; }
 .consent-actions button:last-child { background-color: #5a396f4b; }
 
-.footer-action, .inspect-hint, .top-note, #import-hint {
+#skip-label, .inspect-hint, .top-note, #import-hint {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -102,8 +136,7 @@ button:focus-visible { outline: 2px solid #b8eef9; outline-offset: 5px; }
   font-size: clamp(12px, 1.7vw, 16px);
   text-shadow: 0 1px 10px #000;
 }
-.footer-action, .inspect-hint { bottom: max(26px, env(safe-area-inset-bottom)); }
-.footer-action { min-height: 44px; }
+#skip-label, .inspect-hint { bottom: max(26px, env(safe-area-inset-bottom)); }
 .top-note { top: max(24px, env(safe-area-inset-top)); }
 .gestures { position: absolute; bottom: max(23px, env(safe-area-inset-bottom)); left: max(23px, env(safe-area-inset-left)); margin: 0; color: #b7cddd; font-size: clamp(10px, 1.1vw, 13px); line-height: 1.55; text-shadow: 0 0 7px #000; }
 .gestures span { color: #9aaabf; }
@@ -156,7 +189,7 @@ button:focus-visible { outline: 2px solid #b8eef9; outline-offset: 5px; }
   left: 50%;
   top: var(--player-top);
   transform: translateX(-50%);
-  width: min(72vw, 800px);
+  width: min(62vw, 800px);
   border-radius: clamp(14px, 3vh, 26px);
   padding: clamp(9px, 2.3vh, 24px) 14px;
   text-align: center;

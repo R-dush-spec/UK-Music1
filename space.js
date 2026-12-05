@@ -1,11 +1,11 @@
-import { TAU, clamp, disk, gaussian, glassBubble, imageAt, mix, rgba, seeded, smooth } from './visuals.js?v=3';
+import { TAU, clamp, disk, gaussian, glassBubble, imageAt, mix, rgba, seeded, smooth } from './visuals.js?v=4';
 
 const NEAR_ENTRY = [[-1, 0], [0, -1], [1, 0], [0, 1], [-1, -1], [1, -1]];
 const SIZE_TIERS = [.8, 1, 1.25];
 const DUST = ['#65b0bc', '#bc7a5e', '#aa83d5', '#87ae8e', '#bd7caa'];
 const TILE_LIMIT = 132;
 const STAR_LIMIT = 36;
-const STAR_SIZE = 440;
+const STAR_SIZE = 640;
 
 function remember(cache, key, value, limit) {
   cache.delete(key);
@@ -34,7 +34,7 @@ function starTile(column, row, world) {
     pixels[index] = mix(128, 249, tint);
     pixels[index + 1] = mix(151, 224, tint);
     pixels[index + 2] = mix(226, 196, tint);
-    const light = i < 310 ? .30 + random() * .67 : (.08 + random() * .44) * (.4 + band * .6);
+    const light = i < 310 ? .12 + random() * .58 : (.08 + random() * .40) * (.4 + band * .6);
     pixels[index + 3] = Math.min(250, pixels[index + 3] + light * 255);
   }
   ctx.putImageData(image, 0, 0);

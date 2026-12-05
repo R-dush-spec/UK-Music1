@@ -90,73 +90,63 @@ export function recordAt(ctx, image, x, y, radius, angle) {
   ctx.restore();
 }
 
-const titleMasks = new Map();
+// Use the same five-column display alphabet as the Processing sketch.
+const GLYPHS = [
+  [14, 17, 17, 31, 17, 17, 17], [30, 17, 17, 30, 17, 17, 30],
+  [14, 17, 16, 16, 16, 17, 14], [30, 17, 17, 17, 17, 17, 30],
+  [31, 16, 16, 30, 16, 16, 31], [31, 16, 16, 30, 16, 16, 16],
+  [14, 17, 16, 23, 17, 17, 15], [17, 17, 17, 31, 17, 17, 17],
+  [31, 4, 4, 4, 4, 4, 31], [7, 2, 2, 2, 18, 18, 12],
+  [17, 18, 20, 24, 20, 18, 17], [16, 16, 16, 16, 16, 16, 31],
+  [17, 27, 21, 21, 17, 17, 17], [17, 25, 21, 19, 17, 17, 17],
+  [14, 17, 17, 17, 17, 17, 14], [30, 17, 17, 30, 16, 16, 16],
+  [14, 17, 17, 17, 21, 18, 13], [30, 17, 17, 30, 20, 18, 17],
+  [15, 16, 16, 14, 1, 1, 30], [31, 4, 4, 4, 4, 4, 4],
+  [17, 17, 17, 17, 17, 17, 14], [17, 17, 17, 17, 17, 10, 4],
+  [17, 17, 17, 21, 21, 27, 17], [17, 17, 10, 4, 10, 17, 17],
+  [17, 17, 10, 4, 4, 4, 4], [31, 1, 2, 4, 8, 16, 31]
+];
+const QUESTION = [14, 17, 1, 2, 4, 0, 4];
 
-export function dotTitle(ctx, text, x, y, height, maxWidth, color = '#fff', opacity = 1) {
-  if (!titleMasks.has(text)) {
-    const canvas = document.createElement('canvas');
-    const mask = canvas.getContext('2d', { willReadFrequently: true });
-    const font = 'bold 72px ui-monospace, Menlo, monospace';
-    mask.font = font;
-    canvas.width = Math.ceil(mask.measureText(text.toUpperCase()).width) + 6;
-    canvas.height = 70;
-    mask.font = font;
-    mask.textBaseline = 'alphabetic';
-    mask.fillText(text.toUpperCase(), 3, 59);
-    const pixels = mask.getImageData(0, 0, canvas.width, canvas.height).data;
-    const points = [];
-    for (let row = 2; row < canvas.height; row += 5) {
-      for (let column = 2; column < canvas.width; column += 5) {
-        const alpha = pixels[(row * canvas.width + column) * 4 + 3];
-        if (alpha > 32) points.push([column, row, alpha / 255]);
-      }
-    }
-    titleMasks.set(text, { points, width: canvas.width, height: canvas.height });
-  }
-  const mask = titleMasks.get(text);
-  const scale = Math.min(height / 53, maxWidth / mask.width);
-  ctx.save();
-  ctx.globalAlpha *= opacity;
-  ctx.translate(x - mask.width * scale / 2, y - mask.height * scale / 2);
-  ctx.scale(scale, scale);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  for (const [px, py, opacity] of mask.points) {
-    const r = .74 + opacity * 1.21;
-    ctx.moveTo(px + r, py);
-    ctx.arc(px, py, r, 0, TAU);
-  }
-  ctx.fill();
-  ctx.restore();
+function dotAdvance(char) {
+  if (char === ' ') return 4;
+  return ['.', ',', "'", '’'].includes(char) ? 2 : 6;
 }
 
-export function inkRipple() {
-  const image = document.createElement('canvas');
-  image.width = image.height = 440;
-  const ctx = image.getContext('2d');
-  const pixels = ctx.createImageData(image.width, image.height);
-  const random = seeded(91, 27);
-  for (let y = 0; y < image.height; y++) {
-    for (let x = 0; x < image.width; x++) {
-      const dx = 2 * (x + .5) / image.width - 1;
-      const dy = 2 * (y + .5) / image.height - 1;
-      const radius = Math.hypot(dx, dy);
-      const grain = .34 + random() * .98;
-      if (radius < .27 || radius > .98) continue;
-      const theta = Math.atan2(dy, dx);
-      const uneven = .017 * Math.sin(3 * theta) + .023 * Math.cos(5 * theta);
-      const core = gaussian((radius - .61 + uneven) / .055);
-      const bleed = gaussian((radius - .61 + uneven) / .128);
-      const index = (y * image.width + x) * 4;
-      const shift = .5 + .5 * Math.sin(theta - .7);
-      pixels.data[index] = 100 + shift * 82;
-      pixels.data[index + 1] = 103 + (1 - shift) * 58;
-      pixels.data[index + 2] = 253;
-      pixels.data[index + 3] = 255 * clamp((core * .49 + bleed * .36) * grain);
+export function dotTitle(ctx, text, x, y, height, maxWidth, color = '#fff', opacity = 1) {
+  const title = text.toUpperCase();
+  const cells = [...title].reduce((width, char) => width + dotAdvance(char), 0);
+  const step = Math.min(height / 7, maxWidth / Math.max(1, cells));
+  let left = x - (cells - 1) * step / 2;
+  const points = [[], []];
+  for (const char of title) {
+    const glyph = char === '?' ? QUESTION : GLYPHS[char.charCodeAt(0) - 65];
+    if (glyph) {
+      for (let row = 0; row < 7; row++) {
+        for (let col = 0; col < 5; col++) {
+          const lit = (glyph[row] & (16 >> col)) !== 0;
+          const size = lit ? .72 + .20 * ((col * 13 + row * 7 + char.charCodeAt(0)) % 11) / 10 : .20;
+          points[Number(lit)].push([left + col * step, y + (row - 3) * step, size * step / 2]);
+        }
+      }
+    } else if (char === '.' || char === ',' || char === "'" || char === '’') {
+      points[1].push([left, y + (char === '.' || char === ',' ? 3 : -3) * step, .415 * step]);
+      if (char === ',') points[1].push([left - step * .34, y + step * 3.48, step * .295]);
     }
+    left += dotAdvance(char) * step;
   }
-  ctx.putImageData(pixels, 0, 0);
-  return image;
+  ctx.save();
+  ctx.fillStyle = color;
+  for (let lit = 0; lit <= 1; lit++) {
+    ctx.globalAlpha = opacity * (lit ? .99 : .2);
+    ctx.beginPath();
+    for (const [px, py, radius] of points[lit]) {
+      ctx.moveTo(px + radius, py);
+      ctx.arc(px, py, radius, 0, TAU);
+    }
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 export function drawWormhole(ctx, width, height, origin, progress) {

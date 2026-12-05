@@ -1,14 +1,15 @@
-import { Space } from './space.js?v=3';
-import { TAU, clamp, disk, dotTitle, drawWormhole, ease, gaussian, glassBubble, imageAt, inkRipple,
-  mix, recordAt, rgba, seeded, smooth } from './visuals.js?v=3';
+import { Space } from './space.js?v=4';
+import { TAU, clamp, disk, dotTitle, drawWormhole, ease, gaussian, glassBubble, imageAt,
+  mix, recordAt, rgba, seeded, smooth } from './visuals.js?v=4';
 
 const $ = id => document.getElementById(id);
 const app = $('app');
+const entry = window.musicEntry;
 const canvas = $('scene');
 const ctx = canvas.getContext('2d', { alpha: false });
 const scenes = [...app.querySelectorAll('section')];
-const startButton = $('begin');
 const skipButton = $('skip');
+const skipLabel = $('skip-label');
 const playButton = $('play');
 const audioStatus = $('audio-status');
 const preview = new Audio();
@@ -21,7 +22,6 @@ ambience.preload = 'none';
 const effects = new Map();
 const images = new Map();
 const pointers = new Map();
-const rippleImage = inkRipple();
 const motionLess = matchMedia('(prefers-reduced-motion: reduce)');
 const scanlines = makeScanlines();
 
@@ -92,7 +92,7 @@ function prepareEntrance() {
 
 function showCatalogProgress() {
   skipButton.disabled = !catalogFailed;
-  skipButton.textContent = catalogFailed ? 'Tap to retry loading music' : 'Loading music…';
+  skipLabel.textContent = catalogFailed ? 'Tap to retry loading music' : 'Loading music…';
 }
 
 function previewStatus(message = '') {
@@ -165,8 +165,9 @@ function setMode(next) {
   openedAt = performance.now() / 1000;
   app.dataset.screen = next;
   for (const scene of scenes) scene.hidden = scene.id !== next;
+  if (next === 'consent') drawConsentHeading();
   if (next === 'intro') {
-    skipButton.textContent = 'Tap to skip';
+    skipLabel.textContent = 'Tap to skip';
     skipButton.disabled = false;
     prepareEntrance();
     loadCatalog();
@@ -201,21 +202,12 @@ function startOver() {
   setMode('welcome');
 }
 
-startButton.addEventListener('click', () => {
-  sound('tap');
-  playAmbience('bgm_idle', .35);
-  setMode('consent');
-});
-$('allow').addEventListener('click', () => {
-  sound('yes');
-  setMode('intro');
-  playAmbience('bgm_hub', .18);
-});
-$('decline').addEventListener('click', () => { sound('no'); setMode('welcome'); });
-skipButton.addEventListener('click', () => {
-  if (catalogFailed) loadCatalog();
-  arrive();
-});
+function changeEntry(next, cue) {
+  setMode(next);
+  sound(cue);
+  if (next === 'consent') playAmbience('bgm_idle', .35);
+  if (next === 'intro') playAmbience('bgm_hub', .18);
+}
 $('exit').addEventListener('click', startOver);
 $('save').addEventListener('click', () => { sound('warp'); setMode('transfer'); });
 $('return').addEventListener('click', returnToRecord);
@@ -305,16 +297,29 @@ function resize() {
   const phoneHeight = Math.min(height * .41, width * .60, 360);
   const phoneWidth = phoneHeight * 460 / 720;
   const phoneY = height * .565;
-  layout = { unit, playerTop, recordRadius, recordY, phoneHeight, phoneWidth, phoneY,
-    inspectRadius: unit * .389, titleHeight: clamp(unit * .055, 19, 48) };
+  const entryScale = Math.min(width / 1300, height / 850);
+  layout = { unit, entryScale, playerTop, recordRadius, recordY, phoneHeight, phoneWidth, phoneY,
+    inspectRadius: unit * .389 };
   const sizes = {
-    'start-diameter': clamp(unit * .26, 146, 250),
     'record-y': recordY, 'record-size': recordRadius * 2,
     'player-top': playerTop, 'phone-width': phoneWidth, 'phone-height': phoneHeight, 'phone-y': phoneY,
     'import-hint-top': phoneY - phoneHeight / 2 - clamp(unit * .065, 34, 58)
   };
   for (const [key, value] of Object.entries(sizes)) app.style.setProperty(`--${key}`, `${value}px`);
   if (mode === 'detail') drawTrackHeading();
+  if (mode === 'consent') drawConsentHeading();
+}
+
+function drawConsentHeading() {
+  const heading = $('consent-heading');
+  const w = heading.clientWidth, h = heading.clientHeight;
+  if (!w || !h) return;
+  heading.width = Math.ceil(w * ratio);
+  heading.height = Math.ceil(h * ratio);
+  const painter = heading.getContext('2d');
+  painter.scale(ratio, ratio);
+  dotTitle(painter, 'Share your device info?', w / 2, h / 2, 25, w * .98, '#f1f4ff');
+  app.dataset.consentPainted = 'true';
 }
 
 function drawTrackHeading() {
@@ -339,50 +344,50 @@ function makeScanlines() {
 }
 
 function drawWelcome(time) {
+  const ripple = image('assets/entry/ink.webp', null, 'low');
+  if (!ripple.complete || !ripple.naturalWidth) return;
   const cx = width / 2, y = height * .625;
   const pulse = .5 + .5 * Math.sin(time * 2.6);
-  const diameter = clamp(layout.unit * (.214 + .054 * pulse), 143, 242);
-  const step = clamp(layout.unit * .0096, 4.3, 8);
-  const wavelength = Math.max(185, layout.unit * .53);
-  ctx.fillStyle = '#0d0e19';
+  const scale = layout.entryScale;
+  const diameter = (185 + 49 * pulse) * scale / .70;
+  const step = Math.max(4, 8 * scale);
+  const wavelength = Math.max(190, 535 * scale);
+  ctx.fillStyle = '#0c0d17';
   ctx.fillRect(0, 0, width, height);
   for (let x = step / 2; x < width; x += step) {
-    const phase = (x / wavelength + time * .21) % 1;
-    const kick = gaussian((phase - .40) / .036);
-    const swell = gaussian((phase - .58) / .11);
-    const wave = gaussian((phase - .24) / .092);
-    const spread = Math.max(step, step * (1.22 + 10 * kick + 3.3 * swell + 2.1 * wave));
-    const color = Math.sin(x / width * TAU + time * .52) > 0 ? '#7acfea' : '#c184db';
-    for (let offset = -Math.floor(spread / step) * step; offset <= spread; offset += step) {
-      const amount = clamp(1 - Math.abs(offset) / spread);
-      if (amount < .045) continue;
-      const baseline = y + step * 2.2 + offset;
-      const dim = 1 - .78 * gaussian((x - cx) / 102) * gaussian((baseline - y) / 18);
-      ctx.fillStyle = rgba(color, (.18 + amount * .44) * dim);
-      disk(ctx, x, baseline, step * (.12 + .23 * amount));
+    const signal = x / wavelength + time * .22;
+    const beat = Math.floor(signal), phase = signal - beat;
+    const crest = .47 + .10 * Math.sin(beat * 1.31);
+    const kick = gaussian((phase - crest) / .032);
+    const shoulder = gaussian((phase - crest + .14) / .083);
+    const recovery = gaussian((phase - crest - .21) / .094);
+    const spread = Math.max(step * .53, scale * (15 + 88 * kick + 28 * shoulder + 39 * recovery));
+    const lift = scale * (20 * kick - 9 * recovery);
+    const hue = .5 + .5 * Math.sin(x / width * TAU * 1.22 + time * .55);
+    const cool = hue < .5, shift = cool ? hue * 2 : hue * 2 - 1;
+    const red = Math.round(cool ? mix(87, 128, shift) : mix(128, 224, shift));
+    const green = Math.round(cool ? mix(230, 150, shift) : mix(150, 110, shift));
+    const blue = Math.round(cool ? mix(244, 243, shift) : mix(243, 216, shift));
+    const reach = Math.ceil((spread + Math.abs(lift)) / step);
+    for (let row = -reach; row <= reach; row++) {
+      const amount = clamp(1 - Math.abs(row * step - lift) / spread);
+      if (amount < .03) continue;
+      const baseline = y + 24 * scale + row * step;
+      const flicker = .52 + .35 * Math.sin(x * .031 + row * 2.47 + time * 1.7);
+      const dim = 1 - .75 * gaussian((x - cx) / Math.max(30, 117 * scale)) *
+        gaussian((baseline - y) / Math.max(5, 12 * scale));
+      const alpha = (66 + 112 * amount) / 255 * (.64 + .37 * flicker) * dim;
+      ctx.fillStyle = `rgba(${red},${green},${blue},${alpha})`;
+      disk(ctx, x, baseline, step * (.18 + .53 * Math.sqrt(amount)) * (.74 + .28 * flicker) / 2);
       ctx.fill();
     }
   }
-  ctx.drawImage(rippleImage, cx - diameter / 1.22, y - diameter / 1.22, diameter / .61, diameter / .61);
-  dotTitle(ctx, 'Let’s discover new music.', cx, height * .26, layout.titleHeight, width * .83, '#e4eafe');
-}
-
-function drawConsent(time) {
-  const orbs = [
-    [.28, .33, .19, '#6499ce'], [.69, .4, .25, '#925eac'], [.53, .73, .15, '#889e76']
-  ];
-  for (const [px, py, size, pigment] of orbs) {
-    const x = px * width + Math.sin(time * .42 + px) * 22;
-    const y = py * height + Math.cos(time * .36 + py) * 17;
-    const r = layout.unit * size;
-    const glow = ctx.createRadialGradient(x, y, r * .17, x, y, r * 1.45);
-    glow.addColorStop(0, rgba(pigment, .49));
-    glow.addColorStop(.53, rgba(pigment, .23));
-    glow.addColorStop(1, rgba(pigment, 0));
-    ctx.fillStyle = glow;
-    ctx.fillRect(x - r * 1.5, y - r * 1.5, r * 3, r * 3);
-    glassBubble(ctx, x, y, r, pigment, .39);
-  }
+  ctx.save();
+  ctx.globalAlpha = (224 + 24 * pulse) / 255;
+  imageAt(ctx, ripple, cx, y, diameter);
+  ctx.restore();
+  dotTitle(ctx, 'Let’s discover new music.', cx, height * .258, Math.max(16, 44 * scale), width * .73, '#e5eaff');
+  if (!app.dataset.welcomePainted) app.dataset.welcomePainted = 'true';
 }
 
 function drawInspect(now) {
@@ -531,9 +536,8 @@ function frame(milliseconds) {
   const animationTime = motionLess.matches ? 0 : now;
   switch (mode) {
     case 'welcome': drawWelcome(animationTime); break;
-    case 'consent': drawConsent(animationTime); break;
     case 'intro':
-      dotTitle(ctx, 'Enter the unknown feed.', width / 2, height * .47, layout.titleHeight, width * .8,
+      dotTitle(ctx, 'Enter the unknown feed.', width / 2, height / 2 - 20, 32, width * .72,
         '#f5d7f1', smooth(0, .75, now - openedAt));
       if (now - openedAt > 2.8 && !waitingForWorld) arrive();
       break;
@@ -557,8 +561,10 @@ function frame(milliseconds) {
     case 'detail': space.drawStars(ctx, width, height); drawDetail(now); break;
     case 'transfer': drawTransfer(now); break;
   }
-  ctx.fillStyle = scanlines;
-  ctx.fillRect(0, 0, width, height);
+  if (mode !== 'welcome') {
+    ctx.fillStyle = scanlines;
+    ctx.fillRect(0, 0, width, height);
+  }
   requestAnimationFrame(frame);
 }
 
@@ -567,8 +573,6 @@ function hit(x, y, point) {
 }
 
 function tap(x, y) {
-  if (mode === 'welcome') { startButton.click(); return; }
-  if (mode === 'intro') { arrive(); return; }
   if (mode === 'explore') {
     const target = [...visible].reverse().find(object => object.listener && hit(x, y, object));
     if (target) { openBubble(target); return; }
@@ -682,8 +686,17 @@ document.addEventListener('keydown', event => {
   }
 });
 
-new ResizeObserver(resize).observe(app);
+if ('ResizeObserver' in window) new ResizeObserver(resize).observe(app);
+else window.addEventListener('resize', resize);
+setMode(app.dataset.screen);
 resize();
 loadCatalog();
-startButton.disabled = false;
+entry.change = changeEntry;
+entry.explore = () => {
+  if (catalogFailed) loadCatalog();
+  arrive();
+};
+if (entry.pending) entry.explore();
+entry.ready();
+app.dataset.engineReady = 'true';
 requestAnimationFrame(frame);
