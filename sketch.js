@@ -1,6 +1,6 @@
-import { Space } from './space.js?v=2';
+import { Space } from './space.js?v=3';
 import { TAU, clamp, disk, dotTitle, drawWormhole, ease, gaussian, glassBubble, imageAt, inkRipple,
-  mix, recordAt, rgba, seeded, smooth } from './visuals.js?v=2';
+  mix, recordAt, rgba, seeded, smooth } from './visuals.js?v=3';
 
 const $ = id => document.getElementById(id);
 const app = $('app');
@@ -8,10 +8,13 @@ const canvas = $('scene');
 const ctx = canvas.getContext('2d', { alpha: false });
 const scenes = [...app.querySelectorAll('section')];
 const startButton = $('begin');
+const skipButton = $('skip');
 const playButton = $('play');
+const audioStatus = $('audio-status');
 const preview = new Audio();
 preview.loop = true;
 preview.preload = 'none';
+const previewExtension = preview.canPlayType('audio/mp4; codecs="mp4a.40.2"') ? 'm4a' : 'mp3';
 const ambience = new Audio();
 ambience.loop = true;
 ambience.preload = 'none';
@@ -26,45 +29,86 @@ let width = 1, height = 1, ratio = 1;
 let mode = 'welcome', openedAt = 0, worldTime = 0, previousFrame = 0;
 let space, catalog, selected, currentTrack, recordPositions = [], visible = [], layout;
 let pendingTap, gesture, canvasTap, warpOrigin, warped, importAt, motes;
-let noticeTimeout;
+let noticeTimeout, catalogRequest, previewTimer;
+let catalogFailed = false, waitingForWorld = false;
 
-function image(src) {
+function image(src, fallback, priority) {
+  if (images.has(src)) return images.get(src);
   const bitmap = new Image();
   bitmap.decoding = 'async';
-  bitmap.src = src;
+  if (priority) bitmap.fetchPriority = priority;
+  if (fallback) {
+    bitmap.addEventListener('error', () => { bitmap.src = fallback; }, { once: true });
+  }
   images.set(src, bitmap);
+  bitmap.src = src;
   return bitmap;
 }
 
-function trackArtwork(track) {
-  const path = `assets/records/${track.id}.png`;
-  return images.get(path) ?? image(path);
+function portrait(listener, priority) {
+  return image(listener.portrait.replace(/\.png$/, '.webp'), listener.portrait, priority);
 }
 
-async function loadCatalog() {
-  try {
-    const response = await fetch('assets/catalog.json?v=2');
-    if (!response.ok) throw new Error(`Catalog returned ${response.status}`);
-    const data = await response.json();
-    catalog = new Map(data.tracks.map(track => [track.id, track]));
-    space = new Space(data.worlds);
-    for (const world of data.worlds) {
-      for (const listener of world.listeners) {
-        if (!images.has(listener.portrait)) image(listener.portrait);
-      }
-    }
-    image('assets/glass-phone.png');
-    startButton.disabled = false;
-    startButton.textContent = 'Touch the screen with your phone';
-  } catch (error) {
-    console.error(error);
-    startButton.textContent = 'Tap to retry';
-    startButton.disabled = false;
-    announce('Music could not be loaded. Tap to retry.');
+function trackArtwork(track, detail = false) {
+  const original = `assets/records/${track.id}.png`;
+  const thumbnail = image(`assets/records/thumbs/${track.id}.webp`, original);
+  if (!detail) return thumbnail;
+  const enlarged = image(`assets/records/${track.id}.webp`, original);
+  return enlarged.complete && enlarged.naturalWidth ? enlarged : thumbnail;
+}
+
+function loadCatalog() {
+  if (catalogRequest || space) return;
+  catalogFailed = false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  catalogRequest = fetch('assets/catalog.json?v=2', { signal: controller.signal })
+    .then(response => {
+      if (!response.ok) throw new Error(`Catalog returned ${response.status}`);
+      return response.json();
+    })
+    .then(data => {
+      catalog = new Map(data.tracks.map(track => [track.id, track]));
+      space = new Space(data.worlds);
+      if (mode === 'intro') prepareEntrance();
+      if (waitingForWorld) arrive();
+    })
+    .catch(error => {
+      console.error(error);
+      catalogFailed = true;
+      if (waitingForWorld) showCatalogProgress();
+    })
+    .finally(() => {
+      clearTimeout(timer);
+      catalogRequest = null;
+    });
+}
+
+function prepareEntrance() {
+  if (space) {
+    for (const listener of space.worlds[0].listeners.slice(0, 2)) portrait(listener, 'high');
   }
 }
 
-function musicPath(name) { return `assets/audio/${name}.mp3`; }
+function showCatalogProgress() {
+  skipButton.disabled = !catalogFailed;
+  skipButton.textContent = catalogFailed ? 'Tap to retry loading music' : 'Loading music…';
+}
+
+function previewStatus(message = '') {
+  clearTimeout(previewTimer);
+  audioStatus.textContent = message;
+  audioStatus.hidden = !message;
+}
+
+function showPreviewProgress() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    if (mode === 'detail') previewStatus('Buffering preview…');
+  }, 320);
+}
+
+function musicPath(name) { return `assets/audio/${name}.${name.startsWith('se_') ? 'mp3' : previewExtension}`; }
 
 function sound(name) {
   let audio = effects.get(name);
@@ -86,21 +130,23 @@ function playAmbience(name, volume) {
 
 function playPreview() {
   const track = currentTrack;
-  $('audio-status').hidden = true;
+  previewStatus();
+  showPreviewProgress();
   preview.play().catch(error => {
     if (error.name === 'AbortError' || track !== currentTrack || mode !== 'detail') return;
-    $('audio-status').textContent = 'Tap play to retry the preview.';
-    $('audio-status').hidden = false;
+    previewStatus('Tap play to retry the preview.');
   });
 }
 
 preview.addEventListener('play', syncPlayButton);
-preview.addEventListener('pause', syncPlayButton);
+preview.addEventListener('playing', () => previewStatus());
+preview.addEventListener('waiting', showPreviewProgress);
+preview.addEventListener('pause', () => {
+  syncPlayButton();
+  previewStatus();
+});
 preview.addEventListener('error', () => {
-  if (mode === 'detail' && currentTrack) {
-    $('audio-status').textContent = 'Preview could not load. Tap play to retry.';
-    $('audio-status').hidden = false;
-  }
+  if (mode === 'detail' && currentTrack) previewStatus('Preview could not load. Tap play to retry.');
 });
 
 function syncPlayButton() {
@@ -119,6 +165,12 @@ function setMode(next) {
   openedAt = performance.now() / 1000;
   app.dataset.screen = next;
   for (const scene of scenes) scene.hidden = scene.id !== next;
+  if (next === 'intro') {
+    skipButton.textContent = 'Tap to skip';
+    skipButton.disabled = false;
+    prepareEntrance();
+    loadCatalog();
+  }
   if (next === 'explore') $('world-title').textContent = space.name;
   if (next === 'inspect') $('listener-title').textContent = selected.listener.name;
   if (next === 'detail') drawTrackHeading();
@@ -129,6 +181,12 @@ function setMode(next) {
 }
 
 function arrive() {
+  if (!space) {
+    waitingForWorld = true;
+    showCatalogProgress();
+    return;
+  }
+  waitingForWorld = false;
   pendingTap = null;
   setMode('explore');
 }
@@ -144,23 +202,20 @@ function startOver() {
 }
 
 startButton.addEventListener('click', () => {
-  if (!space) {
-    startButton.disabled = true;
-    startButton.textContent = 'Loading music…';
-    loadCatalog();
-    return;
-  }
   sound('tap');
   playAmbience('bgm_idle', .35);
   setMode('consent');
 });
 $('allow').addEventListener('click', () => {
   sound('yes');
-  playAmbience('bgm_hub', .18);
   setMode('intro');
+  playAmbience('bgm_hub', .18);
 });
 $('decline').addEventListener('click', () => { sound('no'); setMode('welcome'); });
-$('skip').addEventListener('click', arrive);
+skipButton.addEventListener('click', () => {
+  if (catalogFailed) loadCatalog();
+  arrive();
+});
 $('exit').addEventListener('click', startOver);
 $('save').addEventListener('click', () => { sound('warp'); setMode('transfer'); });
 $('return').addEventListener('click', returnToRecord);
@@ -193,6 +248,7 @@ function openRecord(record) {
   preview.src = musicPath(currentTrack.id);
   setMode('detail');
   playPreview();
+  image('assets/glass-phone.png', null, 'low');
   syncPlayButton();
 }
 
@@ -337,9 +393,9 @@ function drawInspect(now) {
   const avatarSize = radius * .255;
   const avatarY = cy - radius * .81;
   glassBubble(ctx, cx, avatarY, avatarSize / 2, selected.listener.accent);
-  const portrait = images.get(selected.listener.portrait);
-  if (portrait?.naturalWidth) {
-    imageAt(ctx, portrait, cx, avatarY, avatarSize * .83, avatarSize * .83 * portrait.naturalHeight / portrait.naturalWidth);
+  const avatar = portrait(selected.listener);
+  if (avatar.naturalWidth) {
+    imageAt(ctx, avatar, cx, avatarY, avatarSize * .83, avatarSize * .83 * avatar.naturalHeight / avatar.naturalWidth);
   }
 
   const records = selected.listener.tracks;
@@ -362,7 +418,7 @@ function drawDetail(now) {
   const t = ease(clamp((now - openedAt) / .36));
   const radius = mix(20, layout.recordRadius, t);
   const spin = motionLess.matches ? 0 : now * .66;
-  recordAt(ctx, trackArtwork(currentTrack), width / 2, layout.recordY, radius, spin);
+  recordAt(ctx, trackArtwork(currentTrack, true), width / 2, layout.recordY, radius, spin);
   const pulse = motionLess.matches ? 1 : .5 + .5 * Math.sin((now - openedAt) * 2.25 + .85);
   if (t > .72) {
     const y = layout.recordY + radius * .49;
@@ -414,7 +470,7 @@ function drawTransfer(now) {
     const radius = unit * .093 * smooth(1.13, 1.52, elapsed) * (1 - .95 * fall);
     ctx.save();
     ctx.globalAlpha = 1 - smooth(2.25, 2.51, elapsed);
-    if (radius > 1) recordAt(ctx, trackArtwork(currentTrack), cx, y, radius, elapsed * 1.8);
+    if (radius > 1) recordAt(ctx, trackArtwork(currentTrack, true), cx, y, radius, elapsed * 1.8);
     ctx.restore();
   } else if (elapsed >= 2.95) {
     if (motes.length) {
@@ -479,12 +535,12 @@ function frame(milliseconds) {
     case 'intro':
       dotTitle(ctx, 'Enter the unknown feed.', width / 2, height * .47, layout.titleHeight, width * .8,
         '#f5d7f1', smooth(0, .75, now - openedAt));
-      if (now - openedAt > 2.8) arrive();
+      if (now - openedAt > 2.8 && !waitingForWorld) arrive();
       break;
     case 'explore':
       if (!pointers.size) space.coast(dt);
       if (!motionLess.matches) worldTime += dt;
-      visible = space.draw(ctx, width, height, ratio, worldTime, images);
+      visible = space.draw(ctx, width, height, ratio, worldTime, portrait);
       break;
     case 'warp': {
       const progress = clamp((now - openedAt) / (motionLess.matches ? .65 : 2.75));
@@ -492,7 +548,7 @@ function frame(milliseconds) {
         space.swap();
         warped = true;
       }
-      if (progress < .25 || progress > .72) space.draw(ctx, width, height, ratio, worldTime, images);
+      if (progress < .25 || progress > .72) space.draw(ctx, width, height, ratio, worldTime, portrait);
       drawWormhole(ctx, width, height, warpOrigin, progress);
       if (progress === 1) arrive();
       break;
@@ -511,7 +567,7 @@ function hit(x, y, point) {
 }
 
 function tap(x, y) {
-  if (mode === 'welcome' && space) { startButton.click(); return; }
+  if (mode === 'welcome') { startButton.click(); return; }
   if (mode === 'intro') { arrive(); return; }
   if (mode === 'explore') {
     const target = [...visible].reverse().find(object => object.listener && hit(x, y, object));
@@ -629,4 +685,5 @@ document.addEventListener('keydown', event => {
 new ResizeObserver(resize).observe(app);
 resize();
 loadCatalog();
+startButton.disabled = false;
 requestAnimationFrame(frame);

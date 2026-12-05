@@ -140,12 +140,13 @@ export function inkRipple() {
     for (let x = 0; x < image.width; x++) {
       const dx = 2 * (x + .5) / image.width - 1;
       const dy = 2 * (y + .5) / image.height - 1;
-      const theta = Math.atan2(dy, dx);
       const radius = Math.hypot(dx, dy);
+      const grain = .34 + random() * .98;
+      if (radius < .27 || radius > .98) continue;
+      const theta = Math.atan2(dy, dx);
       const uneven = .017 * Math.sin(3 * theta) + .023 * Math.cos(5 * theta);
       const core = gaussian((radius - .61 + uneven) / .055);
       const bleed = gaussian((radius - .61 + uneven) / .128);
-      const grain = .34 + random() * .98;
       const index = (y * image.width + x) * 4;
       const shift = .5 + .5 * Math.sin(theta - .7);
       pixels.data[index] = 100 + shift * 82;

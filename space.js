@@ -1,4 +1,4 @@
-import { TAU, clamp, disk, gaussian, glassBubble, imageAt, mix, rgba, seeded, smooth } from './visuals.js?v=2';
+import { TAU, clamp, disk, gaussian, glassBubble, imageAt, mix, rgba, seeded, smooth } from './visuals.js?v=3';
 
 const NEAR_ENTRY = [[-1, 0], [0, -1], [1, 0], [0, 1], [-1, -1], [1, -1]];
 const SIZE_TIERS = [.8, 1, 1.25];
@@ -78,7 +78,7 @@ export class Space {
     this.reset();
     this.sectors = new Map();
     this.stars = new Map();
-    this.dust = DUST.map(dustImage);
+    this.dust = [];
     this.lens = document.createElement('canvas');
     this.lensContext = this.lens.getContext('2d');
   }
@@ -197,7 +197,7 @@ export class Space {
     const w = Math.min(width, front.px + front.radius) - left;
     const h = Math.min(height, front.py + front.radius) - top;
     if (w < 2 || h < 2) return;
-    const lensWidth = Math.ceil(w * ratio), lensHeight = Math.ceil(h * ratio);
+    const lensWidth = Math.ceil(w), lensHeight = Math.ceil(h);
     if (this.lens.width < lensWidth) this.lens.width = lensWidth;
     if (this.lens.height < lensHeight) this.lens.height = lensHeight;
     this.lensContext.clearRect(0, 0, lensWidth, lensHeight);
@@ -218,7 +218,7 @@ export class Space {
     ctx.restore();
   }
 
-  draw(ctx, width, height, ratio, seconds, images) {
+  draw(ctx, width, height, ratio, seconds, getPortrait) {
     const visible = this.visible(width, height, seconds);
     const rear = [];
     this.drawStars(ctx, width, height);
@@ -227,13 +227,15 @@ export class Space {
       if (!listener) {
         ctx.save();
         ctx.globalAlpha = .64;
-        ctx.drawImage(this.dust[object.style], px - radius, py - radius, radius * 2, radius * 2);
+        const style = object.style;
+        const dust = this.dust[style] ??= dustImage(DUST[style], style);
+        ctx.drawImage(dust, px - radius, py - radius, radius * 2, radius * 2);
         ctx.restore();
         continue;
       }
       this.refract(ctx, object, rear, ratio, width, height);
       const facing = Math.cos(object.turn);
-      const portrait = images.get(listener.portrait);
+      const portrait = getPortrait(listener);
       if (facing < 0) drawPortrait(ctx, portrait, object, facing);
       glassBubble(ctx, px, py, radius, listener.accent, .86);
       if (facing >= 0) drawPortrait(ctx, portrait, object, facing);

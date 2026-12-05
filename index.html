@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#080911">
   <title>WINDOW · Bubble Music Universe</title>
   <link rel="stylesheet" href="style.css?v=2">
+  <link rel="modulepreload" href="space.js?v=3">
+  <link rel="modulepreload" href="visuals.js?v=3">
 </head>
 <body>
   <main id="app" data-screen="welcome" aria-label="Bubble Music Universe">
@@ -13,7 +15,7 @@
     <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <section id="welcome" class="overlay">
       <h1 class="sr-only">Let's discover new music.</h1>
-      <button id="begin" class="start-target" type="button" disabled>Loading music…</button>
+      <button id="begin" class="start-target" type="button" disabled>Touch the screen with your phone</button>
     </section>
     <section id="consent" class="overlay" hidden aria-label="Start exploring">
       <div class="consent-card glass">
@@ -55,6 +57,6 @@
     </section>
     <p id="notice" class="sr-only" role="status"></p>
   </main>
-  <script type="module" src="sketch.js?v=2"></script>
+  <script type="module" src="sketch.js?v=3"></script>
 </body>
 </html>
