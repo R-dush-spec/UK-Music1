@@ -1,5 +1,7 @@
 import { Space } from './space.js';
 import { createCompatibleSpace } from './compatible-space.js';
+import { prepareEntryCues } from './entry-cues.js';
+import { wrapSphereLabels } from './sphere-labels.js';
 import musicData from './assets/catalog.json';
 import { TAU, clamp, disk, dotTitle, drawWormhole, ease, gaussian, glassBubble, imageAt,
   mix, recordAt, rgba, seeded, smooth } from './visuals.js';
@@ -21,6 +23,7 @@ const ambience = new Audio();
 ambience.loop = true;
 ambience.preload = 'none';
 const compatibleSpace = createCompatibleSpace(space, catalog, musicPath, () => ambience.pause());
+const entryCues = prepareEntryCues();
 const effects = new Map();
 const images = new Map();
 const pointers = new Map();
@@ -80,6 +83,7 @@ function playAudio(audio) {
 }
 
 function sound(name) {
+  if (entryCues.play(name)) return;
   let audio = effects.get(name);
   if (!audio) {
     audio = new Audio(musicPath(`se_${name}`));
@@ -170,15 +174,26 @@ function startOver() {
   playAmbience('bgm_idle', .35);
 }
 
-function changeEntry(next, cue) {
-  setMode(next);
-  sound(cue);
-  if (next === 'consent') playAmbience('bgm_idle', .35);
-  if (next === 'intro') playAmbience('bgm_hub', .18);
+function bindEntryControl(id, next, cue) {
+  const control = $(id);
+  let playedOnPress = false;
+  control.addEventListener('pointerdown', event => {
+    playedOnPress = event.button === 0 && (event.pointerType === 'mouse' || entryCues.running);
+    if (playedOnPress) sound(cue);
+  });
+  control.addEventListener('pointercancel', () => { playedOnPress = false; });
+  control.addEventListener('click', event => {
+    // A first touch can unlock audio on the click. Keyboard activation plays here too.
+    if (!playedOnPress || event.detail === 0) sound(cue);
+    playedOnPress = false;
+    setMode(next);
+    if (next === 'consent') playAmbience('bgm_idle', .35);
+    if (next === 'intro') playAmbience('bgm_hub', .18);
+  });
 }
-$('begin').addEventListener('click', () => changeEntry('consent', 'tap'));
-$('allow').addEventListener('click', () => changeEntry('intro', 'yes'));
-$('decline').addEventListener('click', () => changeEntry('intro', 'no'));
+bindEntryControl('begin', 'consent', 'tap');
+bindEntryControl('allow', 'intro', 'yes');
+bindEntryControl('decline', 'intro', 'no');
 $('skip').addEventListener('click', arrive);
 $('exit').addEventListener('click', startOver);
 $('save').addEventListener('click', () => { sound('warp'); setMode('transfer'); });
@@ -689,6 +704,7 @@ function animate(time) {
 if ('ResizeObserver' in window) new ResizeObserver(resize).observe(app);
 else window.addEventListener('resize', resize);
 resize();
+wrapSphereLabels();
 if (graphicsAvailable) {
   app.dataset.engineReady = 'true';
   requestAnimationFrame(animate);

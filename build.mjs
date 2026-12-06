@@ -6,6 +6,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const esbuild = process.argv[2] || 'esbuild';
 const code = execFileSync(esbuild, [
   'sketch.js', '--bundle', '--format=iife', '--target=ios12,safari12',
+  '--loader:.mp3=binary', '--loader:.m4a=binary',
   '--supported:inline-script=false', '--minify', '--legal-comments=none'
 ], { cwd: root, encoding: 'utf8' });
 const file = new URL('index.html', import.meta.url);
